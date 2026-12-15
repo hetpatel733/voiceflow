@@ -1,6 +1,0 @@
-{
-  "name": "VoiceFlow",
-  "description": "Voice dictation companion app for Android with accessibility overlay, microphone capture, and direct Gemini client.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

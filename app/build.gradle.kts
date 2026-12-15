@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.secrets)
 }
 
 android {
@@ -18,13 +17,6 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
-        for (name in
-            listOf(
-                "FREE_API_KEY",
-                "PAID_API_KEY",
-            )) {
-            buildConfigField("String", name, "\"\"")
-        }
     }
 
     signingConfigs {
@@ -51,7 +43,6 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
     dependenciesInfo {
         includeInApk = false
@@ -59,11 +50,6 @@ android {
     }
 }
 
-secrets {
-    propertiesFileName = ".env"
-    defaultPropertiesFileName = ".env.example"
-    ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
 
 dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")

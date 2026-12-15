@@ -100,21 +100,15 @@ class Settings(c: Context) : Ledger {
             .getOrDefault("")
     }
 
-    private fun defaultFreeKey(): String {
-        if (BuildConfig.FREE_API_KEY.isNotBlank()) return BuildConfig.FREE_API_KEY
-        val key = BuildConfig.GEMINI_API_KEY.trim()
-        return if (key.isBlank() || key == "MY_GEMINI_API_KEY") "" else key
-    }
-
     fun credentials(): List<ApiCredential> {
         if (!p.contains("api_credentials")) {
             // Before the first edit, retain the two existing keys and their stable identities.
             return listOf(
-                    ApiCredential("legacy-free", "Free key", read("free", defaultFreeKey()), false),
+                    ApiCredential("legacy-free", "Free key", read("free", ""), false),
                     ApiCredential(
                         "legacy-paid",
                         "Paid key",
-                        read("paid", BuildConfig.PAID_API_KEY),
+                        read("paid", ""),
                         true,
                     ),
                 )
