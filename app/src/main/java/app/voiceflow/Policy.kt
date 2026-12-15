@@ -13,6 +13,7 @@ enum class Fault {
     OFFLINE,
     EMPTY,
     BUDGET,
+    COOLDOWN,
 }
 
 fun classify(code: Int) =

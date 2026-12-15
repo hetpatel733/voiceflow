@@ -55,7 +55,7 @@ object Session {
                 c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED ->
                     "Allow microphone in VoiceFlow"
-                prefs.get().free.isBlank() -> "Save your free key in VoiceFlow"
+                !prefs.get().hasCredential() -> "Enable a Gemini key in VoiceFlow"
                 else -> null
             }
         if (error != null) {
@@ -102,6 +102,7 @@ object Session {
     fun begin(c: Context, retry: Boolean = false) {
         val token = id
         if (retry && (held == null || active)) return
+        expire?.cancel()
         val prefs = Settings(c)
         val settings = prefs.get()
         val v = if (retry) settings.copy(language = heldLanguage ?: settings.language) else settings
@@ -135,10 +136,7 @@ object Session {
                     }
                     Status.message.value = "Transcribing " + v.language.label
                     val start = SystemClock.elapsedRealtime()
-                    val result =
-                        withTimeout(90000) {
-                            withContext(Dispatchers.IO) { engine.finish(checkNotNull(held)) }
-                        }
+                    val result = withContext(Dispatchers.IO) { engine.finish(checkNotNull(held)) }
                     if (id != token) return@launch
                     held = null
                     heldLanguage = null
@@ -164,8 +162,11 @@ object Session {
                             Fault.LIMIT -> "Quota reached · try later"
                             Fault.MODEL -> "Check model ID"
                             Fault.BUDGET -> "Paid allowance unavailable"
+                            Fault.COOLDOWN ->
+                                "Gemini keys are cooling down. Try again in a few minutes."
                             Fault.INVALID -> "Gemini Transcribe rejected the request"
-                            Fault.TEMPORARY -> "Gemini Transcribe is temporarily unavailable. Retry from VoiceFlow."
+                            Fault.TEMPORARY ->
+                                "Gemini Transcribe is temporarily unavailable. Retry from VoiceFlow."
                             else -> "Recording or connection interrupted"
                         }
                     Status.message.value = message
@@ -180,12 +181,11 @@ object Session {
                         insert = null
                         dismiss?.invoke()
                         refresh?.invoke()
-                        if (!retry)
-                            expire =
-                                scope.launch {
-                                    delay(300000)
-                                    if (id == token) clear()
-                                }
+                        expire =
+                            scope.launch {
+                                delay(300000)
+                                if (id == token) clear()
+                            }
                     }
                 }
             }

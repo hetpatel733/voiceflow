@@ -22,9 +22,23 @@ class SmokeTest {
         val s = Settings(context)
         // Only exercise fresh test installs, never overwrite an existing configuration.
         org.junit.Assume.assumeTrue(s.p.all.isEmpty())
-        val v = s.get().copy(free = "test-only-placeholder", paid = "secondary-test-placeholder")
+        val keys =
+            listOf(
+                ApiCredential("test-free", "Free", "test-only-placeholder", false),
+                ApiCredential(
+                    "test-paid",
+                    "Paid",
+                    "secondary-test-placeholder",
+                    true,
+                    enabled = false,
+                ),
+            )
+        val v = s.get().copy(credentials = keys)
         try {
+            assertTrue(s.saveCredentials(keys))
             assertTrue(s.save(v))
+            s.coolDown("test-free", 123456L)
+            assertEquals(123456L, Settings(context).cooldown("test-free"))
             assertEquals(v, Settings(context).get())
             assertFalse(s.p.all.values.any { it.toString().contains("placeholder") })
             assertFalse(s.reserve(v))

@@ -27,9 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
-import java.util.Date
 import kotlinx.coroutines.*
-import okhttp3.*
 
 class MainActivity : ComponentActivity() {
     private var capture = false
@@ -301,11 +299,28 @@ class MainActivity : ComponentActivity() {
                         runCatching { s.save(draft) }.getOrDefault(false)
                     }
                 if (success) {
-                    saved = draft.copy(language = v.language)
-                    Health.clear()
+                    saved = draft.copy(language = v.language, credentials = saved.credentials)
                     notice = "Settings saved"
                 } else notice = "Could not save securely"
                 saving = false
+            }
+        }
+
+        fun saveKeys(keys: List<ApiCredential>, onComplete: (Boolean) -> Unit) {
+            if (saving) return
+            saving = true
+            scope.launch {
+                val success =
+                    withContext(Dispatchers.IO) {
+                        runCatching { s.saveCredentials(keys) }.getOrDefault(false)
+                    }
+                if (success) {
+                    saved = saved.copy(credentials = keys)
+                    v = v.copy(credentials = keys)
+                }
+                notice = if (success) "API keys saved" else "Could not save API keys"
+                saving = false
+                onComplete(success)
             }
         }
 
@@ -362,7 +377,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         when (page) {
                             0 -> {
-                                val hasKey = saved.free.isNotBlank()
+                                val hasKey = saved.hasCredential()
                                 val idle = enabled && !Session.active && !retry && result.isEmpty()
                                 val cardTitle =
                                     when {
@@ -380,7 +395,7 @@ class MainActivity : ComponentActivity() {
                                             "Allow microphone access and add a Gemini key before recording."
                                         !allowed -> "Allow microphone access to start recording."
                                         !hasKey ->
-                                            "Add your Gemini API key in API setup to start recording."
+                                            "Enable a Gemini API key in API setup to start recording."
                                         else -> null
                                     }
                                 val ctaLabel =
@@ -517,14 +532,11 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         "API keys are edited inside a protected screen that blocks screenshots and screen sharing. Because of this protection, the key editor is hidden in streamed previews and should be opened on a physical device."
                                     )
-                                    Text(
-                                        "Free key: " +
-                                            (if (saved.free.isNotBlank()) "Configured"
-                                            else "Not set") +
-                                            " · Paid fallback: " +
-                                            (if (saved.paid.isNotBlank()) "Configured"
-                                            else "Not set")
-                                    )
+                                    val freeEnabled =
+                                        saved.credentials.count { !it.paid && it.enabled }
+                                    val paidEnabled =
+                                        saved.credentials.count { it.paid && it.enabled }
+                                    Text("Enabled keys: $freeEnabled free, $paidEnabled paid")
                                     Button(
                                         onClick = {
                                             v = s.get()
@@ -552,98 +564,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Text("Back to API setup")
                                     }
-                                    Text(
-                                        "Gemini projects",
-                                        style = MaterialTheme.typography.titleLarge,
-                                    )
-                                    Text(
-                                        "Use separate projects. Check billing in Google AI Studio. Project labels here cannot verify billing status."
-                                    )
-                                    for (paid in listOf(false, true)) {
-                                        val label = if (paid) "Paid" else "Free"
-                                        val value = if (paid) v.paid else v.free
-                                        var show by remember { mutableStateOf(false) }
-                                        var confirm by remember { mutableStateOf(false) }
-                                        OutlinedTextField(
-                                            value,
-                                            {
-                                                v =
-                                                    if (paid) v.copy(paid = it.trim())
-                                                    else v.copy(free = it.trim())
-                                            },
-                                            Modifier.fillMaxWidth(),
-                                            singleLine = true,
-                                            label = { Text("$label API key") },
-                                            visualTransformation =
-                                                if (show) VisualTransformation.None
-                                                else PasswordVisualTransformation(),
-                                            trailingIcon = {
-                                                TextButton(onClick = { show = !show }) {
-                                                    Text(if (show) "Hide" else "Show")
-                                                }
-                                            },
-                                        )
-                                        val last = s.p.getLong("$label ok", 0)
-                                        Text(
-                                            (if (s.p.contains(label.lowercase())) "Local override"
-                                            else "Build default") +
-                                                " · Last REST success " +
-                                                if (last > 0) Date(last).toString() else "—",
-                                            fontSize = 12.sp,
-                                        )
-                                        TextButton(
-                                            enabled = value.isNotBlank(),
-                                            onClick = {
-                                                if (paid && !confirm) {
-                                                    confirm = true
-                                                    return@TextButton
-                                                }
-                                                confirm = false
-                                                val model = BATCH_TRANSCRIBE_MODEL
-                                                scope.launch {
-                                                    notice = "Checking…"
-                                                    notice =
-                                                        withContext(Dispatchers.IO) {
-                                                            runCatching {
-                                                                    require(
-                                                                        model.matches(
-                                                                            Regex("[a-zA-Z0-9.-]+")
-                                                                        )
-                                                                    )
-                                                                    OkHttpClient.Builder()
-                                                                        .followRedirects(false)
-                                                                        .build()
-                                                                        .newCall(
-                                                                            Request.Builder()
-                                                                                .url(
-                                                                                    "$api/models/$model"
-                                                                                )
-                                                                                .header(
-                                                                                    "x-goog-api-key",
-                                                                                    value,
-                                                                                )
-                                                                                .build()
-                                                                        )
-                                                                        .execute()
-                                                                        .use {
-                                                                            if (it.isSuccessful)
-                                                                                "Model visible"
-                                                                            else "HTTP " + it.code
-                                                                        }
-                                                                }
-                                                                .getOrDefault(
-                                                                    "Check key or network"
-                                                                )
-                                                        }
-                                                }
-                                            },
-                                        ) {
-                                            Text(
-                                                if (confirm) "Confirm paid model lookup"
-                                                else "Check $label batch model"
-                                            )
-                                        }
-                                    }
+                                    ApiKeyManager(s, saved.credentials, saving, ::saveKeys)
                                     Toggle("Automatic paid fallback", v.allow) {
                                         v = v.copy(allow = it)
                                     }
@@ -659,34 +580,8 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         "Speech uses Gemini Transcribe. Gujinglish conversion runs on your phone."
                                     )
-                                    Num("Free batch retries", v.retries, 1) {
-                                        v = v.copy(retries = it)
-                                    }
                                     Num("REST timeout in seconds", v.timeout, 60) {
                                         v = v.copy(timeout = it.coerceAtLeast(1))
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            v = v.copy(free = "", paid = "", allow = false)
-                                            save()
-                                        }
-                                    ) {
-                                        Text("Clear both keys")
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            s.p
-                                                .edit()
-                                                .remove("free")
-                                                .remove("paid")
-                                                .putBoolean("allow", false)
-                                                .apply()
-                                            v = s.get()
-                                            saved = v
-                                            notice = "Keys restored"
-                                        }
-                                    ) {
-                                        Text("Restore build keys")
                                     }
                                 }
                             2 -> {

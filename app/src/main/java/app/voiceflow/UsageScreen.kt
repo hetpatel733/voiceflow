@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
-import java.util.Date
 import java.util.Locale
 
 private data class Metric(val label: String, val value: String)
@@ -79,9 +78,6 @@ fun UsageScreen(settings: Settings, status: String) {
                 Diagnostic("Last route", prefs.getString("route", "\u2014") ?: "\u2014")
                 Diagnostic("Android API", android.os.Build.VERSION.SDK_INT.toString())
                 Diagnostic("Status", status)
-                Health.blockedUntil()
-                    .filterValues { it > System.currentTimeMillis() }
-                    .forEach { (route, time) -> Diagnostic(route, "Paused until " + Date(time)) }
             }
         }
     }

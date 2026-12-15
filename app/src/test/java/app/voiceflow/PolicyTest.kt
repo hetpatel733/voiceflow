@@ -10,7 +10,22 @@ import org.junit.Assert.*
 class PolicyTest {
     private val server = MockWebServer()
     private val config =
-        Config("test-free", "test-paid", DictationLanguage.GUJARATI, true, 120, 50, 100, 4, 0)
+        Config(
+            listOf(free("test-free"), paid("test-paid")),
+            DictationLanguage.GUJARATI,
+            true,
+            120,
+            50,
+            100,
+            4,
+        )
+    private var now = 1_000_000L
+    private val cooling = mutableMapOf<String, Long>()
+
+    private fun free(id: String) = ApiCredential(id, id, id, false)
+
+    private fun paid(id: String) = ApiCredential(id, id, id, true)
+
     private var spent = 0
     private val ledger =
         object : Ledger {
@@ -22,12 +37,16 @@ class PolicyTest {
                 return true
             }
 
-            override fun succeeded(paid: Boolean) {}
+            override fun cooldown(id: String) = cooling[id] ?: 0L
+
+            override fun coolDown(id: String, until: Long) {
+                cooling[id] = until
+            }
         }
     private val data = ByteArray(6400) { (it % 128).toByte() }
 
     private fun router(v: Config = config, online: Boolean = true) =
-        Router(ledger, v, server.url("/v1beta").toString()) { online }
+        Router(ledger, v, server.url("/v1beta").toString(), now = { now }) { online }
 
     private fun reply(t: String) =
         MockResponse()
@@ -37,7 +56,6 @@ class PolicyTest {
 
     @Before
     fun before() {
-        Health.clear()
         server.start()
     }
 
@@ -117,14 +135,74 @@ class PolicyTest {
     }
 
     @Test
-    fun retryableProviderFailureUsesOneRetryWithTheSameAudio() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(409).setHeader("Retry-After", "0"))
+    fun everyEnabledFreeKeyPrecedesPaidKeysAndFailureMovesOnImmediately() = runBlocking {
+        val keys =
+            listOf(
+                paid("test-paid-one"),
+                free("test-free-one"),
+                free("disabled").copy(enabled = false),
+                free("test-free-two"),
+                paid("test-paid-two"),
+            )
+        val selected = config.copy(credentials = keys)
+        server.enqueue(MockResponse().setResponseCode(409))
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(MockResponse().setResponseCode(503))
         server.enqueue(reply("Kem cho?"))
-        assertEquals("Kem cho?", router(config.copy(retries = 2)).finish(data))
-        assertEquals(2, server.requestCount)
-        val first = server.takeRequest().body.readUtf8()
-        assertEquals(first, server.takeRequest().body.readUtf8())
-        assertEquals(BATCH_TRANSCRIBE_MODEL, JSONObject(first).getString("model"))
+        assertEquals("Kem cho?", router(selected).finish(data))
+        assertEquals(4, server.requestCount)
+        val calls = List(4) { server.takeRequest() }
+        assertEquals(
+            listOf("test-free-one", "test-free-two", "test-paid-one", "test-paid-two"),
+            calls.map { it.getHeader("x-goog-api-key") },
+        )
+        assertEquals(1, calls.map { it.body.readUtf8() }.distinct().size)
+        assertEquals(now + 300_000, cooling["test-free-one"])
+        assertEquals(now + 300_000, cooling["test-free-two"])
+        assertEquals(now + 300_000, cooling["test-paid-one"])
+        assertFalse(cooling.containsKey("disabled"))
+        assertFalse(cooling.containsKey("test-paid-two"))
+        assertEquals(100, spent)
+    }
+
+    @Test
+    fun badKeyCoolsDownAcrossRecordingsAndReturnsAfterFiveMinutes() = runBlocking {
+        val selected = config.copy(credentials = listOf(free("first"), free("second")))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(400)
+                .setBody("""{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}""")
+        )
+        server.enqueue(reply("Kem cho?"))
+        assertEquals("Kem cho?", router(selected).finish(data))
+        assertEquals("first", server.takeRequest().getHeader("x-goog-api-key"))
+        assertEquals("second", server.takeRequest().getHeader("x-goog-api-key"))
+        now += 299_999
+        server.enqueue(reply("Kem cho?"))
+        assertEquals("Kem cho?", router(selected).finish(data))
+        assertEquals("second", server.takeRequest().getHeader("x-goog-api-key"))
+        now++
+        server.enqueue(reply("Kem cho?"))
+        assertEquals("Kem cho?", router(selected).finish(data))
+        assertEquals("first", server.takeRequest().getHeader("x-goog-api-key"))
+    }
+
+    @Test
+    fun paidOnlyWorksWhenOptedInAndWithinAllowance() = runBlocking {
+        val selected = config.copy(credentials = listOf(paid("test-paid")))
+        assertFalse(selected.copy(allow = false).hasCredential())
+        assertEquals(
+            Fault.AUTH,
+            (runCatching { router(selected.copy(allow = false)).finish(data) }.exceptionOrNull()
+                    as Failure)
+                .reason,
+        )
+        assertEquals(0, server.requestCount)
+
+        server.enqueue(reply("Kem cho?"))
+        assertEquals("Kem cho?", router(selected).finish(data))
+        assertEquals("test-paid", server.takeRequest().getHeader("x-goog-api-key"))
+        assertEquals(50, spent)
     }
 
     @Test
@@ -348,10 +426,15 @@ class PolicyTest {
 
     @Test
     fun prolongedBackoffAvoidsASecondRequest() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "30"))
-        val r = router(config.copy(allow = false, retries = 1))
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "600"))
+        val r = router(config.copy(allow = false))
         val failure = runCatching { r.finish(data) }.exceptionOrNull() as Failure
         assertEquals(Fault.TEMPORARY, failure.reason)
+        assertEquals(now + 600_000, cooling["test-free"])
+        assertEquals(
+            Fault.COOLDOWN,
+            (runCatching { r.finish(data) }.exceptionOrNull() as Failure).reason,
+        )
         assertEquals(1, server.requestCount)
     }
 
