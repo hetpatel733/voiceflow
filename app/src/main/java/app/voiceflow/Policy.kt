@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 enum class Fault {
+    MICROPHONE,
     AUTH,
     LIMIT,
     MODEL,
@@ -21,6 +22,8 @@ fun classify(code: Int) =
         429 -> Fault.LIMIT
         404 -> Fault.MODEL
         408,
+        409,
+        499,
         in 500..599 -> Fault.TEMPORARY
         else -> Fault.INVALID
     }
@@ -30,14 +33,10 @@ fun eligible(f: Fault) = f in listOf(Fault.AUTH, Fault.LIMIT, Fault.MODEL, Fault
 fun permits(spent: Int, price: Int, cap: Int) =
     price > 0 && spent >= 0 && spent.toLong() + price <= cap
 
-fun needsFormat(text: String, mode: String) =
-    mode != "NATIVE_SCRIPT" &&
-        (mode == "ENGLISH" || text.any { it in '\u0900'..'\u097F' || it in '\u0A80'..'\u0AFF' })
-
 fun voiced(data: ByteArray): Boolean {
     val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
     var count = 0
-    while (b.remaining() >= 2) if (kotlin.math.abs(b.short.toInt()) > 300 && ++count >= 400)
+    while (b.remaining() >= 2) if (kotlin.math.abs(b.short.toInt()) > 96 && ++count >= 160)
         return true
     return false
 }
@@ -116,7 +115,10 @@ fun computeOverlayPosition(
     val maxX = (screenWidth - size).coerceAtLeast(0)
     val maxY = (effectiveImeTop - size - 16).coerceAtLeast(safeMinTop)
     val x = (xRatio.coerceIn(0f, 1f) * maxX).toInt().coerceIn(0, maxX)
-    val y = (safeMinTop + yRatio.coerceIn(0f, 1f) * (maxY - safeMinTop)).toInt().coerceIn(safeMinTop, maxY)
+    val y =
+        (safeMinTop + yRatio.coerceIn(0f, 1f) * (maxY - safeMinTop))
+            .toInt()
+            .coerceIn(safeMinTop, maxY)
     return x to y
 }
 
@@ -126,3 +128,23 @@ fun shouldShowFirstLaunchSetup(
     accessibilityEnabled: Boolean,
 ): Boolean = !dismissed && (!micAllowed || !accessibilityEnabled)
 
+fun dictationReplacement(original: String, start: Int, end: Int, words: String): Pair<String, Int> {
+    val before = original.substring(0, start)
+    val after = original.substring(end)
+    val leading =
+        if (
+            before.lastOrNull()?.isLetterOrDigit() == true &&
+                words.firstOrNull()?.isLetterOrDigit() == true
+        )
+            " "
+        else ""
+    val trailing =
+        if (
+            words.lastOrNull()?.isWhitespace() == false &&
+                after.firstOrNull()?.isLetterOrDigit() == true
+        )
+            " "
+        else ""
+    return (before + leading + words + trailing + after) to
+        (before.length + leading.length + words.length)
+}

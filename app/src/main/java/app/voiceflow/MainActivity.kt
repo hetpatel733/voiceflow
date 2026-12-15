@@ -113,13 +113,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Text(status + "   " + elapsed + " s")
-                            val partial by Status.partial.collectAsState()
-                            if (partial.isNotEmpty())
-                                Text(
-                                    partial.takeLast(80),
-                                    Modifier.widthIn(max = 290.dp),
-                                    maxLines = 2,
-                                )
                             Row {
                                 Button(onClick = { Session.recording = false }) { Text("Stop") }
                                 TextButton(onClick = { Session.clear() }) { Text("Cancel") }
@@ -301,9 +294,14 @@ class MainActivity : ComponentActivity() {
             if (protect) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
+        fun chooseLanguage(language: DictationLanguage) {
+            s.selectLanguage(language)
+            v = v.copy(language = language)
+        }
+
         fun save() {
             if (runCatching { s.save(v) }.getOrDefault(false)) {
-                Health.until.clear()
+                Health.clear()
                 notice = "Settings saved"
             } else notice = "Could not save securely"
         }
@@ -390,6 +388,7 @@ class MainActivity : ComponentActivity() {
                                     !hasKey -> "Add your Gemini API key in API setup to start recording."
                                     else -> null
                                 }
+                            RecordingLanguagePicker(v.language, ::chooseLanguage)
                             val ctaLabel =
                                 when {
                                     Session.active -> "Cancel"
@@ -404,7 +403,7 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
-                                    "DICTATION   /   " + saved.mode.replace('_', ' '),
+                                    "OUTPUT  /  " + v.language.output.uppercase(),
                                     color = Color(0xFF9EEACB),
                                     fontSize = 12.sp,
                                 )
@@ -628,7 +627,7 @@ class MainActivity : ComponentActivity() {
                                             return@TextButton
                                         }
                                         confirm = false
-                                        val model = v.batch
+                                        val model = BATCH_TRANSCRIBE_MODEL
                                         scope.launch {
                                             notice = "Checking…"
                                             notice =
@@ -675,13 +674,8 @@ class MainActivity : ComponentActivity() {
                             )
                             Num("Paise per attempt", v.price, 100000) { v = v.copy(price = it) }
                             Num("Monthly limit in paise", v.cap, 10000000) { v = v.copy(cap = it) }
-                            Toggle("Batch recovery", v.recover) { v = v.copy(recover = it) }
-                            Field("Live model · empty for batch only", v.live) {
-                                v = v.copy(live = it.trim())
-                            }
-                            Field("Batch model", v.batch) { v = v.copy(batch = it.trim()) }
-                            Field("Formatting model", v.format) { v = v.copy(format = it.trim()) }
-                            Num("Retries per REST route", v.retries, 2) { v = v.copy(retries = it) }
+                            Text("Speech uses Gemini Transcribe. Gujinglish conversion runs on your phone.")
+                            Num("Free batch retries", v.retries, 1) { v = v.copy(retries = it) }
                             Num("REST timeout in seconds", v.timeout, 60) {
                                 v = v.copy(timeout = it.coerceAtLeast(1))
                             }
@@ -709,30 +703,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         2 -> {
-                            Text("Output language", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "Auto preserves code-switching. English mode requests translation. Native keeps Gemini’s original transcript."
-                            )
-                            modes.forEach { mode ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(v.mode == mode, { v = v.copy(mode = mode) })
-                                    Text(mode.replace('_', ' '))
-                                }
-                            }
+                            RecordingLanguagePicker(v.language, ::chooseLanguage)
+                            Text("The transcript appears in English letters after you stop recording.")
                             Num("Recording limit in seconds", v.seconds, 120) {
                                 v = v.copy(seconds = it.coerceAtLeast(1))
                             }
                             Toggle("Remove filler words", v.clean) { v = v.copy(clean = it) }
                             Toggle("Add punctuation", v.punctuate) { v = v.copy(punctuate = it) }
-                            Text(
-                                "These options apply to Roman and English output. Extra formatting may use another request."
-                            )
-                            Field("Formatting instructions", v.instructions) {
-                                v = v.copy(instructions = it)
-                            }
-                            TextButton(onClick = { v = v.copy(instructions = prompt) }) {
-                                Text("Restore instructions")
-                            }
+                            Text("These options apply on your phone.")
                             Text("Floating microphone", style = MaterialTheme.typography.titleLarge)
                             var haptic by remember {
                                 mutableStateOf(s.p.getBoolean("haptic", true))
@@ -776,13 +754,8 @@ class MainActivity : ComponentActivity() {
                                         "Successes",
                                         "Failures",
                                         "Audio seconds",
-                                        "Free Live",
                                         "Free Batch",
-                                        "Paid Live",
                                         "Paid Batch",
-                                        "Free Format",
-                                        "Paid Format",
-                                        "Batch recoveries",
                                         "Paid paise",
                                         "Mean processing ms",
                                     )) {
@@ -804,12 +777,31 @@ class MainActivity : ComponentActivity() {
                                     " • " +
                                     message
                             )
-                            Health.until
+                            Health.blockedUntil()
                                 .filterValues { it > System.currentTimeMillis() }
                                 .forEach { (k, t) -> Text("$k paused until " + Date(t)) }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingLanguagePicker(
+    selected: DictationLanguage,
+    onSelect: (DictationLanguage) -> Unit,
+) {
+    Column {
+        Text("Recording language", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DictationLanguage.entries.forEach { language ->
+                FilterChip(
+                    selected = selected == language,
+                    onClick = { onSelect(language) },
+                    label = { Text(language.label) },
+                )
             }
         }
     }

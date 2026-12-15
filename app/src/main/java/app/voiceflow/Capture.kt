@@ -9,7 +9,6 @@ import android.widget.*
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 
 object Session {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -17,10 +16,14 @@ object Session {
     private var expire: Job? = null
     private var router: Router? = null
     private var held: ByteArray? = null
+    private var heldLanguage: DictationLanguage? = null
+    var inline = false
+        private set
+
     private var insert: ((String) -> Boolean)? = null
     var refresh: (() -> Unit)? = null
     var dismiss: (() -> Unit)? = null
-    var id = ""
+    @Volatile var id = ""
     var active = false
     @Volatile var recording = false
 
@@ -29,12 +32,13 @@ object Session {
         recording = false
         active = false
         job?.cancel()
+        inline = false
         router?.close()
         router = null
         expire?.cancel()
         held = null
+        heldLanguage = null
         insert = null
-        Status.partial.value = ""
         Status.result.value = ""
         Status.retry.value = false
         Status.message.value = "Ready"
@@ -47,9 +51,9 @@ object Session {
         val prefs = Settings(c)
         val error =
             when {
-                held != null -> "Retry or discard your previous recording in VoiceFlow"
                 !prefs.p.getBoolean("enabled", true) -> "Enable VoiceFlow first"
-                c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED ->
                     "Allow microphone in VoiceFlow"
                 prefs.get().free.isBlank() -> "Save your free key in VoiceFlow"
                 else -> null
@@ -62,6 +66,11 @@ object Session {
         active = true
         insert = target
         id = UUID.randomUUID().toString()
+        inline = target != null
+        if (inline) {
+            begin(c.applicationContext)
+            return
+        }
         refresh?.invoke()
         val token = id
         try {
@@ -84,11 +93,18 @@ object Session {
         }
     }
 
+    fun stopInline() {
+        if (!active || !inline || !recording) return
+        recording = false
+        refresh?.invoke()
+    }
+
     fun begin(c: Context, retry: Boolean = false) {
         val token = id
         if (retry && (held == null || active)) return
         val prefs = Settings(c)
-        val v = prefs.get()
+        val settings = prefs.get()
+        val v = if (retry) settings.copy(language = heldLanguage ?: settings.language) else settings
         active = true
         Status.retry.value = false
         val engine =
@@ -100,60 +116,32 @@ object Session {
                 }
             }
         router = engine
-        val chunks = Channel<ByteArray>(1201)
         job =
             scope.launch {
                 try {
-                    var streamed = ""
                     if (!retry) {
                         prefs.count("Sessions")
                         recording = true
-                        Status.message.value = "Listening"
-                        val live =
-                            async(Dispatchers.IO) {
-                                runCatching {
-                                        val socket = engine.live() ?: return@async ""
-                                        if (id == token)
-                                            Status.message.value = "Listening · " + engine.route
-                                        val captions =
-                                            launch(Dispatchers.Main) {
-                                                socket.partial.collect {
-                                                    if (id == token) Status.partial.value = it
-                                                }
-                                            }
-                                        try {
-                                            socket.stream(chunks)
-                                        } finally {
-                                            captions.cancel()
-                                        }
-                                    }
-                                    .getOrDefault("")
-                            }
-                        held = withContext(Dispatchers.IO) { record(c, v.seconds, chunks) }
-                        chunks.close()
+                        Status.message.value = "Recording " + v.language.label
+                        refresh?.invoke()
+                        val audio = withContext(Dispatchers.IO) { record(c, v.seconds) }
                         recording = false
-                        prefs.count("Audio seconds", held!!.size / 32000)
-                        if (!voiced(held!!)) {
-                            live.cancel()
-                            engine.close()
-                            held = null
-                            throw Failure(Fault.EMPTY)
-                        }
+                        refresh?.invoke()
+                        prefs.count("Audio seconds", audio.size / 32000)
+                        if (!voiced(audio)) throw Failure(Fault.EMPTY)
+                        held = audio
+                        heldLanguage = v.language
                         dismiss?.invoke()
-                        Status.message.value = "Processing"
-                        streamed = withTimeoutOrNull(7500) { live.await() } ?: ""
-                        live.cancel()
-                        if (streamed.isBlank() && engine.route.isNotEmpty())
-                            Health.until[engine.route] = System.currentTimeMillis() + 60000
                     }
-                    Status.partial.value = ""
+                    Status.message.value = "Transcribing " + v.language.label
                     val start = SystemClock.elapsedRealtime()
                     val result =
                         withTimeout(90000) {
-                            withContext(Dispatchers.IO) { engine.finish(held!!, streamed) }
+                            withContext(Dispatchers.IO) { engine.finish(checkNotNull(held)) }
                         }
                     if (id != token) return@launch
                     held = null
+                    heldLanguage = null
                     val sent = runCatching { insert?.invoke(result) == true }.getOrDefault(false)
                     prefs.count("Successes")
                     prefs.count("Processing ms", (SystemClock.elapsedRealtime() - start).toInt())
@@ -161,21 +149,23 @@ object Session {
                     Status.result.value = result
                     Status.message.value =
                         if (sent) "Insertion requested" else "Ready to copy in VoiceFlow"
-                    if (insert != null)
+                    if (insert != null && !sent)
                         Toast.makeText(c, Status.message.value, Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     if (id != token) return@launch
                     prefs.count("Failures")
-                    Status.result.value = engine.raw
                     val message =
                         when ((e as? Failure)?.reason) {
+                            Fault.MICROPHONE ->
+                                "Android muted the microphone. Close other recording apps and check microphone access."
                             Fault.OFFLINE -> "Offline · reconnect and retry"
                             Fault.EMPTY -> "No speech detected"
                             Fault.AUTH -> "Check API credentials"
                             Fault.LIMIT -> "Quota reached · try later"
                             Fault.MODEL -> "Check model ID"
                             Fault.BUDGET -> "Paid allowance unavailable"
-                            Fault.INVALID -> "Check model and request settings"
+                            Fault.INVALID -> "Gemini Transcribe rejected the request"
+                            Fault.TEMPORARY -> "Gemini Transcribe is temporarily unavailable. Retry from VoiceFlow."
                             else -> "Recording or connection interrupted"
                         }
                     Status.message.value = message
@@ -183,10 +173,10 @@ object Session {
                     Toast.makeText(c, "$message · Open VoiceFlow", Toast.LENGTH_LONG).show()
                 } finally {
                     engine.close()
-                    chunks.cancel()
                     if (id == token) {
                         recording = false
                         active = false
+                        inline = false
                         insert = null
                         dismiss?.invoke()
                         refresh?.invoke()
@@ -201,10 +191,14 @@ object Session {
             }
     }
 
-    private suspend fun record(context: Context, seconds: Int, out: Channel<ByteArray>): ByteArray {
+    private suspend fun record(context: Context, seconds: Int): ByteArray {
         val mono = AudioFormat.CHANNEL_IN_MONO
         val pcm = AudioFormat.ENCODING_PCM_16BIT
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) throw SecurityException()
+        if (
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+            throw SecurityException()
         val recorder =
             AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -222,12 +216,13 @@ object Session {
                 currentCoroutineContext().ensureActive()
                 val b = ByteArray(3200)
                 val n = recorder.read(b, 0, b.size)
+                if (recorder.activeRecordingConfiguration?.isClientSilenced == true)
+                    throw Failure(Fault.MICROPHONE)
                 if (n <= 0) {
                     check(buffer.size() > 0)
                     break
                 }
                 buffer.write(b, 0, n)
-                out.trySend(if (n == b.size) b else b.copyOf(n))
             }
             return buffer.toByteArray()
         } finally {

@@ -18,7 +18,7 @@ class VoiceService : AccessibilityService() {
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var mic: ImageButton? = null
     private var generation = 0L
-    private var original: AccessibilityNodeInfo? = null
+    private var original: Target? = null
     private var dragging = false
 
     private val delayedRefresh = Runnable { refresh() }
@@ -48,7 +48,10 @@ class VoiceService : AccessibilityService() {
         handler.postDelayed(delayedRefresh, 450L)
     }
 
-    private fun findFocusedEditableInSubtree(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
+    private fun findFocusedEditableInSubtree(
+        node: AccessibilityNodeInfo?,
+        depth: Int = 0,
+    ): AccessibilityNodeInfo? {
         if (node == null || depth > 12) return null
         if (node.isEditable && node.isFocused) return node
         for (i in 0 until node.childCount) {
@@ -67,17 +70,23 @@ class VoiceService : AccessibilityService() {
     private fun findFocusedNode(): AccessibilityNodeInfo? {
         val direct = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (direct != null && direct.packageName?.toString() != packageName) {
-            resolveEditableNode(direct)?.let { return it }
+            resolveEditableNode(direct)?.let {
+                return it
+            }
             if (direct.isPassword || isPasswordInputType(direct.inputType)) return direct
         }
         val activeRoot = rootInActiveWindow
         if (activeRoot != null && activeRoot.packageName?.toString() != packageName) {
             val focused = activeRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (focused != null) {
-                resolveEditableNode(focused)?.let { return it }
+                resolveEditableNode(focused)?.let {
+                    return it
+                }
                 if (focused.isPassword || isPasswordInputType(focused.inputType)) return focused
             }
-            findFocusedEditableInSubtree(activeRoot)?.let { return it }
+            findFocusedEditableInSubtree(activeRoot)?.let {
+                return it
+            }
         }
         val appWindows =
             windows
@@ -91,10 +100,14 @@ class VoiceService : AccessibilityService() {
             if (root.packageName?.toString() == packageName) continue
             val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (focused != null) {
-                resolveEditableNode(focused)?.let { return it }
+                resolveEditableNode(focused)?.let {
+                    return it
+                }
                 if (focused.isPassword || isPasswordInputType(focused.inputType)) return focused
             }
-            findFocusedEditableInSubtree(root)?.let { return it }
+            findFocusedEditableInSubtree(root)?.let {
+                return it
+            }
         }
         return direct
     }
@@ -106,13 +119,22 @@ class VoiceService : AccessibilityService() {
             w.getRegionInScreen(region)
             if (!region.isEmpty) {
                 val rb = region.bounds
-                if (rb.width() > 0 && rb.height() > 0 && rb.top < screenBounds.bottom && rb.bottom > screenBounds.top) {
+                if (
+                    rb.width() > 0 &&
+                        rb.height() > 0 &&
+                        rb.top < screenBounds.bottom &&
+                        rb.bottom > screenBounds.top
+                ) {
                     return rb
                 }
             }
             val bounds = Rect()
             w.getBoundsInScreen(bounds)
-            if (!bounds.isEmpty && bounds.top < screenBounds.bottom && bounds.bottom > screenBounds.top) {
+            if (
+                !bounds.isEmpty &&
+                    bounds.top < screenBounds.bottom &&
+                    bounds.bottom > screenBounds.top
+            ) {
                 val root = w.root
                 if (root != null && root.isVisibleToUser) {
                     val rootRect = Rect()
@@ -151,7 +173,7 @@ class VoiceService : AccessibilityService() {
                 editorPackage = null,
                 editorInputType = null,
             )
-        if (!supported) return null
+        if (!supported || !n.isFocused || !n.isVisibleToUser) return null
         val editorId =
             n.packageName?.toString().orEmpty() + "#" + (n.viewIdResourceName ?: n.hashCode())
         return Target(n, generation, n.textSelectionStart, editorId)
@@ -160,11 +182,8 @@ class VoiceService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.packageName?.toString() != packageName) {
             when (event.eventType) {
-                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
-                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> generation++
                 AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
-                    // Closing our non-focusable recorder may re-announce the same editor.
-                    if (original == null || event.source != original) generation++
+                    if (event.source != original?.node) generation++
                     scheduleRefresh()
                 }
                 AccessibilityEvent.TYPE_VIEW_CLICKED,
@@ -185,32 +204,59 @@ class VoiceService : AccessibilityService() {
         mic = null
     }
 
-    private fun insertText(node: AccessibilityNodeInfo?, text: String): Boolean {
-        if (node == null || !node.isEditable || node.isPassword || isPasswordInputType(node.inputType)) {
-            return false
+    private fun editorText(node: AccessibilityNodeInfo): String =
+        if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
+
+    private fun sameEditor(now: Target?, target: Target): Boolean =
+        now != null &&
+            now.node == target.node &&
+            now.editor == target.editor &&
+            now.epoch == target.epoch
+
+    private fun startInline(target: Target) {
+        val text = editorText(target.node)
+        val start = if (text.isEmpty() && target.pos < 0) 0 else target.pos
+        val reportedEnd = target.node.textSelectionEnd
+        val end = if (text.isEmpty() && reportedEnd < 0) 0 else reportedEnd
+        if (start !in 0..text.length || end !in start..text.length) {
+            Toast.makeText(this, "Put the cursor in the text field first", Toast.LENGTH_SHORT)
+                .show()
+            return
         }
-        val existing = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
-        val hasSelection = node.textSelectionStart >= 0 && node.textSelectionEnd >= node.textSelectionStart
-        val start = node.textSelectionStart.coerceIn(0, existing.length)
-        val end = node.textSelectionEnd.coerceIn(start, existing.length)
-        val (updated, cursor) =
-            if (hasSelection) {
-                (existing.substring(0, start) + text + existing.substring(end)) to (start + text.length)
-            } else if (existing.isEmpty()) {
-                text to text.length
-            } else {
-                "$existing $text" to (existing.length + 1 + text.length)
-            }
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+
+        fun applyTranscript(words: String): Boolean {
+            if (words.isBlank()) return false
+            val now = current()
+            val node = now?.node
+            if (
+                !sameEditor(now, target) ||
+                    node == null ||
+                    visibleImeBounds(wm.currentWindowMetrics.bounds) == null ||
+                    editorText(node) != text ||
+                    node.textSelectionStart != target.pos ||
+                    node.textSelectionEnd != reportedEnd
+            ) return false
+            val (updated, cursor) = dictationReplacement(text, start, end, words)
+            if (updated == text) return true
+            val args =
+                Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        updated,
+                    )
+                }
+            if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+            val selection =
+                Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
+                }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection)
+            return true
         }
-        if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
-        val selArgs = Bundle().apply {
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
-        }
-        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
-        return true
+
+        Session.start(this, target = ::applyTranscript)
+        if (Session.active && Session.inline) original = target
     }
 
     private fun refresh() {
@@ -219,21 +265,36 @@ class VoiceService : AccessibilityService() {
             return
         }
         if (!Session.active) original = null
-        if (Session.active || !settings.p.getBoolean("enabled", true)) {
+        if ((Session.active && !Session.inline) || !settings.p.getBoolean("enabled", true)) {
             hide()
             return
         }
         val metrics = wm.currentWindowMetrics
         val screenBounds = metrics.bounds
         val imeBounds = visibleImeBounds(screenBounds)
-        if (imeBounds == null || current() == null) {
+        val target = current()
+        val previous = original
+        if (
+            Session.inline &&
+                previous != null &&
+                (imeBounds == null || !sameEditor(target, previous))
+        ) {
+            original = null
+            generation++
+            Session.stopInline()
+            hide()
+            return
+        }
+        if (imeBounds == null || target == null) {
             hide()
             return
         }
         if (dragging && mic != null) return
         val statusBarTop =
             metrics.windowInsets
-                .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout())
+                .getInsetsIgnoringVisibility(
+                    WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
+                )
                 .top
         val density = resources.displayMetrics.density
         val size = (settings.p.getInt("size", 56) * density).toInt()
@@ -250,7 +311,8 @@ class VoiceService : AccessibilityService() {
             )
         val maxX = (screenBounds.width() - size).coerceAtLeast(0)
         val effectiveImeTop =
-            if (imeBounds.top > minTop + size + 16 && imeBounds.top <= screenBounds.height()) imeBounds.top
+            if (imeBounds.top > minTop + size + 16 && imeBounds.top <= screenBounds.height())
+                imeBounds.top
             else (screenBounds.height() * 0.58f).toInt().coerceAtLeast(minTop + size + 16)
         val maxY = (effectiveImeTop - size - 16).coerceAtLeast(minTop)
         val lp =
@@ -279,28 +341,32 @@ class VoiceService : AccessibilityService() {
                     setOnClickListener {
                         if (settings.p.getBoolean("haptic", true))
                             performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        val t = current() ?: return@setOnClickListener
-                        val gate = Gate()
-                        Session.start(this@VoiceService) { result ->
-                            val now = current()
-                            val imeVisible = visibleImeBounds(wm.currentWindowMetrics.bounds) != null
-                            val sameSelection =
-                                now != null &&
-                                    (now.pos < 0 || now.node.textSelectionEnd == now.pos)
-                            val ok =
-                                now != null &&
-                                    now.editor == t.editor &&
-                                    now.epoch == t.epoch &&
-                                    sameSelection &&
-                                    imeVisible &&
-                                    settings.p.getBoolean("enabled", true)
-                            if (gate.take(ok)) {
-                                insertText(now?.node, result)
-                            } else false
+                        if (Session.active) {
+                            Session.stopInline()
+                        } else {
+                            current()?.let(::startInline)
                         }
-                        if (Session.active) original = t.node
                     }
                 }
+        button.apply {
+            when {
+                Session.inline && Session.recording -> {
+                    setImageResource(R.drawable.mic_listening)
+                    contentDescription = "Listening. Tap to stop VoiceFlow"
+                    alpha = 1f
+                }
+                Session.inline && Session.active -> {
+                    setImageResource(R.drawable.mic)
+                    contentDescription = "Finishing dictation"
+                    alpha = 0.55f
+                }
+                else -> {
+                    setImageResource(R.drawable.mic)
+                    contentDescription = "Dictate with VoiceFlow"
+                    alpha = 1f
+                }
+            }
+        }
         var dx = 0f
         var dy = 0f
         var moved = false
@@ -331,18 +397,23 @@ class VoiceService : AccessibilityService() {
                         settings.p
                             .edit()
                             .putFloat("x", lp.x / maxX.coerceAtLeast(1).toFloat())
-                            .putFloat("y", ((lp.y - minTop) / (maxY - minTop).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f))
+                            .putFloat(
+                                "y",
+                                ((lp.y - minTop) / (maxY - minTop).coerceAtLeast(1).toFloat())
+                                    .coerceIn(0f, 1f),
+                            )
                             .apply()
                 }
             }
             true
         }
         runCatching {
-            if (mic == null) {
-                wm.addView(button, lp)
-                mic = button
-            } else wm.updateViewLayout(button, lp)
-        }.onFailure { Log.w("VoiceService", "Failed to show floating mic overlay", it) }
+                if (mic == null) {
+                    wm.addView(button, lp)
+                    mic = button
+                } else wm.updateViewLayout(button, lp)
+            }
+            .onFailure { Log.w("VoiceService", "Failed to show floating mic overlay", it) }
     }
 
     override fun onInterrupt() {
