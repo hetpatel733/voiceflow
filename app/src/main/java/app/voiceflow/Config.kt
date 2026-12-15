@@ -10,6 +10,7 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 
 const val BATCH_TRANSCRIBE_MODEL = "gemini-transcribe-1"
+
 enum class DictationLanguage(val label: String, val code: String, val output: String) {
     GUJARATI("Gujarati", "gu-IN", "Gujinglish"),
     HINDI("Hindi", "hi-IN", "Hinglish");
@@ -105,13 +106,13 @@ class Settings(c: Context) : Ledger {
             p.getBoolean("punctuate", true),
         )
 
-    fun selectLanguage(language: DictationLanguage) = p.edit().putString("language", language.name).apply()
+    fun selectLanguage(language: DictationLanguage) =
+        p.edit().putString("language", language.name).apply()
 
     fun save(v: Config) =
         p.edit()
             .putString("free", encrypt(v.free))
             .putString("paid", encrypt(v.paid))
-            .putString("language", v.language.name)
             .putBoolean("allow", v.allow)
             .putInt("seconds", v.seconds)
             .putInt("price", v.price)
@@ -124,18 +125,27 @@ class Settings(c: Context) : Ledger {
 
     fun periods() = LocalDate.now().toString().let { listOf(it, it.take(7)) }
 
-    override fun count(name: String, n: Int) =
+    override fun count(name: String, n: Int): Boolean =
         synchronized(Status) {
             val edit = p.edit()
             for (period in periods()) edit.putInt(period + name, p.getInt(period + name, 0) + n)
-            edit.commit()
+            edit.apply()
+            true
         }
 
     override fun reserve(v: Config) =
         synchronized(Status) {
-            v.allow &&
-                v.paid.isNotBlank() &&
-                permits(p.getInt(periods().last() + "Paid paise", 0), v.price, v.cap) &&
-                count("Paid paise", v.price)
+            val periods = periods()
+            if (!v.allow || v.paid.isBlank()) return@synchronized false
+            val spent = p.getInt(periods.last() + "Paid paise", 0)
+            if (!permits(spent, v.price, v.cap)) return@synchronized false
+
+            val edit = p.edit()
+            for (period in periods) {
+                val key = period + "Paid paise"
+                edit.putInt(key, p.getInt(key, 0) + v.price)
+            }
+            // Debit the allowance before sending a paid request.
+            edit.commit()
         }
 }

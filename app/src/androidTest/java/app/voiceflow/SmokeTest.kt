@@ -28,6 +28,14 @@ class SmokeTest {
             assertEquals(v, Settings(context).get())
             assertFalse(s.p.all.values.any { it.toString().contains("placeholder") })
             assertFalse(s.reserve(v))
+            val paid = v.copy(allow = true, price = 60, cap = 100)
+            assertTrue(s.count("Sessions"))
+            assertTrue(s.reserve(paid))
+            val reopened = Settings(context)
+            val (day, month) = reopened.periods()
+            assertEquals(1, reopened.p.getInt(day + "Sessions", 0))
+            assertEquals(60, reopened.p.getInt(month + "Paid paise", 0))
+            assertFalse(reopened.reserve(paid))
         } finally {
             s.p.edit().clear().commit()
         }

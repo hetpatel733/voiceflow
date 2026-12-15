@@ -21,7 +21,11 @@ class VoiceService : AccessibilityService() {
     private var original: Target? = null
     private var dragging = false
 
-    private val delayedRefresh = Runnable { refresh() }
+    private var refreshPending = false
+    private val delayedRefresh = Runnable {
+        refreshPending = false
+        refresh()
+    }
 
     private data class Target(
         val node: AccessibilityNodeInfo,
@@ -43,9 +47,9 @@ class VoiceService : AccessibilityService() {
     }
 
     private fun scheduleRefresh() {
-        handler.removeCallbacks(delayedRefresh)
-        handler.postDelayed(delayedRefresh, 180L)
-        handler.postDelayed(delayedRefresh, 450L)
+        if (refreshPending) return
+        refreshPending = true
+        handler.postDelayed(delayedRefresh, 80L)
     }
 
     private fun findFocusedEditableInSubtree(
@@ -180,18 +184,22 @@ class VoiceService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.packageName?.toString() != packageName) {
-            when (event.eventType) {
-                AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+        val fromVoiceFlow = event.packageName?.toString() == packageName
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_FOCUSED ->
+                if (!fromVoiceFlow) {
                     if (event.source != original?.node) generation++
+                    refresh()
                     scheduleRefresh()
                 }
-                AccessibilityEvent.TYPE_VIEW_CLICKED,
-                AccessibilityEvent.TYPE_WINDOWS_CHANGED,
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> scheduleRefresh()
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                refresh()
+                scheduleRefresh()
             }
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (!fromVoiceFlow) scheduleRefresh()
         }
-        refresh()
     }
 
     private fun hide() {
@@ -235,7 +243,8 @@ class VoiceService : AccessibilityService() {
                     editorText(node) != text ||
                     node.textSelectionStart != target.pos ||
                     node.textSelectionEnd != reportedEnd
-            ) return false
+            )
+                return false
             val (updated, cursor) = dictationReplacement(text, start, end, words)
             if (updated == text) return true
             val args =
@@ -418,6 +427,7 @@ class VoiceService : AccessibilityService() {
 
     override fun onInterrupt() {
         handler.removeCallbacks(delayedRefresh)
+        refreshPending = false
         Session.clear()
         hide()
     }
