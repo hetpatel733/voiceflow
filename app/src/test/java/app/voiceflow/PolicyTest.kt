@@ -10,17 +10,7 @@ import org.junit.Assert.*
 class PolicyTest {
     private val server = MockWebServer()
     private val config =
-        Config(
-            "test-free",
-            "test-paid",
-            DictationLanguage.GUJARATI,
-            true,
-            120,
-            50,
-            100,
-            4,
-            0,
-        )
+        Config("test-free", "test-paid", DictationLanguage.GUJARATI, true, 120, 50, 100, 4, 0)
     private var spent = 0
     private val ledger =
         object : Ledger {
@@ -100,13 +90,17 @@ class PolicyTest {
         assertEquals(1, server.requestCount)
     }
 
-
     @Test
     fun languageSelectionSetsTranscribeHintAndRomanOutput() = runBlocking {
-        server.enqueue(reply("\u0a95\u0ac7\u0aae \u0a9b\u0acb? \u0a86\u0a9c\u0ac7 meeting \u0a9b\u0ac7."))
+        server.enqueue(
+            reply("\u0a95\u0ac7\u0aae \u0a9b\u0acb? \u0a86\u0a9c\u0ac7 meeting \u0a9b\u0ac7.")
+        )
         server.enqueue(reply("\u0906\u092a \u0915\u0948\u0938\u0947 \u0939\u0948\u0902?"))
         assertEquals("Kem cho? Aaje meeting chhe.", router().finish(data))
-        assertEquals("Aap kaise hain?", router(config.copy(language = DictationLanguage.HINDI)).finish(data))
+        assertEquals(
+            "Aap kaise hain?",
+            router(config.copy(language = DictationLanguage.HINDI)).finish(data),
+        )
 
         for (language in DictationLanguage.entries) {
             val request = server.takeRequest()
@@ -114,7 +108,8 @@ class PolicyTest {
             assertEquals("/v1beta/interactions", request.path)
             val body = JSONObject(request.body.readUtf8())
             assertEquals(BATCH_TRANSCRIBE_MODEL, body.getString("model"))
-            val hints = body.getJSONObject("generation_config").getJSONObject("transcription_config")
+            val hints =
+                body.getJSONObject("generation_config").getJSONObject("transcription_config")
             assertEquals(language.code, hints.getJSONArray("language_codes").getString(0))
             assertEquals("audio", body.getJSONArray("input").getJSONObject(0).getString("type"))
         }
@@ -339,11 +334,16 @@ class PolicyTest {
         )
     }
 
-
     @Test
     fun englishRemainsUnchanged() {
-        assertEquals("See you tomorrow.", localTranscript("See you tomorrow.", DictationLanguage.GUJARATI))
-        assertEquals("See you tomorrow.", localTranscript("See you tomorrow.", DictationLanguage.HINDI))
+        assertEquals(
+            "See you tomorrow.",
+            localTranscript("See you tomorrow.", DictationLanguage.GUJARATI),
+        )
+        assertEquals(
+            "See you tomorrow.",
+            localTranscript("See you tomorrow.", DictationLanguage.HINDI),
+        )
     }
 
     @Test
@@ -366,4 +366,10 @@ class PolicyTest {
         )
     }
 
+    @Test
+    fun keyboardCommitUsesOnlyTheInsertionAndItsSpacing() {
+        assertEquals(" Kem cho? ", dictationInsertion("abcd", 2, 2, "Kem cho?"))
+        assertEquals("Kem cho?", dictationInsertion("Before old after", 7, 10, "Kem cho?"))
+        assertEquals("Kem cho?", dictationInsertion("", -1, -1, "Kem cho?"))
+    }
 }

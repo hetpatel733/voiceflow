@@ -9,6 +9,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.*
 import android.view.accessibility.*
+import android.view.inputmethod.EditorInfo
 import android.widget.*
 import kotlin.math.*
 
@@ -18,6 +19,8 @@ class VoiceService : AccessibilityService() {
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var mic: ImageButton? = null
     private var generation = 0L
+    private var inputGeneration = 0L
+    private var editRevision = 0L
     private var original: Target? = null
     private var dragging = false
 
@@ -28,11 +31,46 @@ class VoiceService : AccessibilityService() {
     }
 
     private data class Target(
-        val node: AccessibilityNodeInfo,
-        val epoch: Long,
-        val pos: Int,
-        val editor: String,
+        val node: AccessibilityNodeInfo?,
+        val generation: Long,
+        val inputGeneration: Long?,
+        val editorPackage: String,
+        val fieldId: Int?,
     )
+
+    private data class EditorSnapshot(
+        val text: String,
+        val selectionStart: Int,
+        val selectionEnd: Int,
+        val offset: Int,
+    )
+
+    override fun onCreateInputMethod(): InputMethod =
+        object : InputMethod(this) {
+            override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+                // A restart can bind a different document even when package and field ID agree.
+                inputGeneration++
+                editRevision++
+                scheduleRefresh()
+            }
+
+            override fun onFinishInput() {
+                inputGeneration++
+                editRevision++
+                scheduleRefresh()
+            }
+
+            override fun onUpdateSelection(
+                oldSelStart: Int,
+                oldSelEnd: Int,
+                newSelStart: Int,
+                newSelEnd: Int,
+                candidatesStart: Int,
+                candidatesEnd: Int,
+            ) {
+                if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) editRevision++
+            }
+        }
 
     override fun onServiceConnected() {
         Status.service.value = true
@@ -95,8 +133,8 @@ class VoiceService : AccessibilityService() {
         val appWindows =
             windows
                 .filter {
-                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
-                        it.type == AccessibilityWindowInfo.TYPE_SYSTEM
+                    (it.isFocused || it.isActive) &&
+                        it.type == AccessibilityWindowInfo.TYPE_APPLICATION
                 }
                 .sortedByDescending { (if (it.isFocused) 2 else 0) + (if (it.isActive) 1 else 0) }
         for (w in appWindows) {
@@ -160,31 +198,61 @@ class VoiceService : AccessibilityService() {
                 }
             }
         }
+        val insets = mic?.rootWindowInsets ?: wm.currentWindowMetrics.windowInsets
+        val visibleBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+        if (insets.isVisible(WindowInsets.Type.ime()) && visibleBottom > 0) {
+            return Rect(
+                screenBounds.left,
+                screenBounds.bottom - visibleBottom,
+                screenBounds.right,
+                screenBounds.bottom,
+            )
+        }
         return null
     }
 
     private fun current(): Target? {
         if (getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) return null
-        val n = findFocusedNode() ?: return null
-        val supported =
-            isSupportedEditor(
-                appPackage = packageName,
-                nodePackage = n.packageName?.toString(),
-                hasNode = true,
-                nodeEditable = n.isEditable,
-                nodePassword = n.isPassword,
-                nodeInputType = n.inputType,
-                editorPackage = null,
-                editorInputType = null,
-            )
-        if (!supported || !n.isFocused || !n.isVisibleToUser) return null
-        val editorId =
-            n.packageName?.toString().orEmpty() + "#" + (n.viewIdResourceName ?: n.hashCode())
-        return Target(n, generation, n.textSelectionStart, editorId)
+        val ime = inputMethod
+        val info = ime?.currentInputEditorInfo
+        if (
+            info != null && (info.packageName == packageName || isPasswordInputType(info.inputType))
+        )
+            return null
+
+        val connected = info != null && info.inputType != 0 && ime.currentInputConnection != null
+        val focused =
+            if (connected) findFocus(AccessibilityNodeInfo.FOCUS_INPUT) else findFocusedNode()
+        val node =
+            focused?.takeIf {
+                it.isFocused &&
+                    it.isVisibleToUser &&
+                    (info == null || it.packageName?.toString() == info.packageName)
+            }
+        if (node?.let { it.isPassword || isPasswordInputType(it.inputType) } == true) return null
+        if (
+            focused?.isPassword == true ||
+                focused?.let { isPasswordInputType(it.inputType) } == true
+        )
+            return null
+
+        if (connected && info != null) {
+            val editorPackage = info.packageName?.takeIf { it.isNotBlank() } ?: return null
+            return Target(node, generation, inputGeneration, editorPackage, info.fieldId)
+        }
+        val editorPackage = node?.packageName?.toString() ?: return null
+        if (editorPackage == packageName || !node.isEditable) return null
+        return Target(node, generation, null, editorPackage, null)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val fromVoiceFlow = event.packageName?.toString() == packageName
+        if (
+            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
+                event.packageName?.toString() == original?.editorPackage &&
+                (original?.node == null || event.source == original?.node)
+        )
+            editRevision++
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED ->
                 if (!fromVoiceFlow) {
@@ -215,18 +283,49 @@ class VoiceService : AccessibilityService() {
     private fun editorText(node: AccessibilityNodeInfo): String =
         if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
 
-    private fun sameEditor(now: Target?, target: Target): Boolean =
-        now != null &&
-            now.node == target.node &&
-            now.editor == target.editor &&
-            now.epoch == target.epoch
+    private fun sameEditor(now: Target?, target: Target): Boolean {
+        if (now == null || now.editorPackage != target.editorPackage) return false
+        if (target.inputGeneration != null) {
+            return now.inputGeneration == target.inputGeneration &&
+                now.fieldId == target.fieldId &&
+                (target.node == null || now.node == null || target.node == now.node)
+        }
+        return now.generation == target.generation && now.node == target.node
+    }
+
+    private fun surroundingSnapshot(): EditorSnapshot? {
+        val text = inputMethod?.currentInputConnection?.getSurroundingText(64, 64, 0) ?: return null
+        return EditorSnapshot(
+            text.text.toString(),
+            text.selectionStart,
+            text.selectionEnd,
+            text.offset,
+        )
+    }
+
+    private fun nodeSnapshot(
+        node: AccessibilityNodeInfo?,
+        allowEmptyCursor: Boolean,
+    ): EditorSnapshot? {
+        node ?: return null
+        val text = editorText(node)
+        val start =
+            if (allowEmptyCursor && text.isEmpty() && node.textSelectionStart < 0) 0
+            else node.textSelectionStart
+        val end =
+            if (allowEmptyCursor && text.isEmpty() && node.textSelectionEnd < 0) 0
+            else node.textSelectionEnd
+        if (start !in 0..text.length || end !in start..text.length) return null
+        return EditorSnapshot(text, start, end, 0)
+    }
 
     private fun startInline(target: Target) {
-        val text = editorText(target.node)
-        val start = if (text.isEmpty() && target.pos < 0) 0 else target.pos
-        val reportedEnd = target.node.textSelectionEnd
-        val end = if (text.isEmpty() && reportedEnd < 0) 0 else reportedEnd
-        if (start !in 0..text.length || end !in start..text.length) {
+        val usesInputConnection = target.inputGeneration != null
+        val originalSurrounding = if (usesInputConnection) surroundingSnapshot() else null
+        val originalNode =
+            if (originalSurrounding == null) nodeSnapshot(target.node, true) else null
+        val initialRevision = editRevision
+        if (!usesInputConnection && originalNode == null) {
             Toast.makeText(this, "Put the cursor in the text field first", Toast.LENGTH_SHORT)
                 .show()
             return
@@ -235,18 +334,39 @@ class VoiceService : AccessibilityService() {
         fun applyTranscript(words: String): Boolean {
             if (words.isBlank()) return false
             val now = current()
-            val node = now?.node
             if (
                 !sameEditor(now, target) ||
-                    node == null ||
-                    visibleImeBounds(wm.currentWindowMetrics.bounds) == null ||
-                    editorText(node) != text ||
-                    node.textSelectionStart != target.pos ||
-                    node.textSelectionEnd != reportedEnd
+                    editRevision != initialRevision ||
+                    visibleImeBounds(wm.currentWindowMetrics.bounds) == null
             )
                 return false
-            val (updated, cursor) = dictationReplacement(text, start, end, words)
-            if (updated == text) return true
+
+            if (originalSurrounding != null && surroundingSnapshot() != originalSurrounding)
+                return false
+            if (originalNode != null && nodeSnapshot(now?.node, true) != originalNode) return false
+
+            if (usesInputConnection) {
+                val connection = inputMethod?.currentInputConnection ?: return false
+                val snapshot = originalSurrounding ?: originalNode
+                val insertion =
+                    snapshot?.let {
+                        dictationInsertion(it.text, it.selectionStart, it.selectionEnd, words)
+                    } ?: words
+                // commitText has no success result. Never issue a second insertion after
+                // committing.
+                connection.commitText(insertion, 1, null)
+                return true
+            }
+
+            val node = now?.node ?: return false
+            val snapshot = originalNode ?: return false
+            val (updated, cursor) =
+                dictationReplacement(
+                    snapshot.text,
+                    snapshot.selectionStart,
+                    snapshot.selectionEnd,
+                    words,
+                )
             val args =
                 Bundle().apply {
                     putCharSequence(

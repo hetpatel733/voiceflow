@@ -128,12 +128,15 @@ fun shouldShowFirstLaunchSetup(
     accessibilityEnabled: Boolean,
 ): Boolean = !dismissed && (!micAllowed || !accessibilityEnabled)
 
-fun dictationReplacement(original: String, start: Int, end: Int, words: String): Pair<String, Int> {
-    val before = original.substring(0, start)
-    val after = original.substring(end)
+private fun spacedDictation(
+    original: String,
+    start: Int,
+    end: Int,
+    words: String,
+): Pair<String, Int> {
     val leading =
         if (
-            before.lastOrNull()?.isLetterOrDigit() == true &&
+            original.getOrNull(start - 1)?.isLetterOrDigit() == true &&
                 words.firstOrNull()?.isLetterOrDigit() == true
         )
             " "
@@ -141,10 +144,19 @@ fun dictationReplacement(original: String, start: Int, end: Int, words: String):
     val trailing =
         if (
             words.lastOrNull()?.isWhitespace() == false &&
-                after.firstOrNull()?.isLetterOrDigit() == true
+                original.getOrNull(end)?.isLetterOrDigit() == true
         )
             " "
         else ""
-    return (before + leading + words + trailing + after) to
-        (before.length + leading.length + words.length)
+    return (leading + words + trailing) to (leading.length + words.length)
+}
+
+fun dictationInsertion(original: String, start: Int, end: Int, words: String): String =
+    if (start !in 0..original.length || end !in start..original.length) words
+    else spacedDictation(original, start, end, words).first
+
+fun dictationReplacement(original: String, start: Int, end: Int, words: String): Pair<String, Int> {
+    val (insertion, cursorOffset) = spacedDictation(original, start, end, words)
+    return (original.substring(0, start) + insertion + original.substring(end)) to
+        (start + cursorOffset)
 }
