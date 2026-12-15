@@ -2,6 +2,6 @@
  android:accessibilityEventTypes="typeViewFocused|typeViewClicked|typeWindowsChanged|typeWindowStateChanged|typeWindowContentChanged|typeViewTextSelectionChanged|typeViewTextChanged"
  android:accessibilityFeedbackType="feedbackGeneric"
  android:canRetrieveWindowContent="true"
- android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagReportViewIds"
+ android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagReportViewIds|flagInputMethodEditor"
  android:notificationTimeout="50"
  android:description="@string/disclosure"/>
