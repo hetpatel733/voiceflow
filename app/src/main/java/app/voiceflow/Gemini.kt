@@ -1,6 +1,5 @@
 package app.voiceflow
 
-import android.net.*
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -9,7 +8,6 @@ import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.ByteString
 import org.json.*
 
 const val api = "https://generativelanguage.googleapis.com/v1beta"
@@ -24,91 +22,21 @@ fun encode(b: ByteArray) = Base64.getEncoder().encodeToString(b)
 class Failure(val reason: Fault) : Exception()
 
 object Health {
-    val until = ConcurrentHashMap<String, Long>()
+    private data class Cooldown(val reason: Fault, val endsAt: Long)
+    private val routes = ConcurrentHashMap<String, Cooldown>()
 
-    fun blocked(id: String) = (until[id] ?: 0) > System.currentTimeMillis()
-}
+    fun blocked(id: String) = failure(id) != null
 
-class Live(private val client: OkHttpClient, private val model: String, key: String) :
-    WebSocketListener() {
-    private val ready = CompletableDeferred<Unit>()
-    private val done = CompletableDeferred<String>()
-    private val final = StringBuilder()
-    val partial = kotlinx.coroutines.flow.MutableStateFlow("")
-    private val socket =
-        client.newWebSocket(
-            Request.Builder()
-                .url(
-                    "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
-                        android.net.Uri.encode(key)
-                )
-                .build(),
-            this,
-        )
+    fun failure(id: String): Fault? =
+        routes[id]?.takeIf { it.endsAt > System.currentTimeMillis() }?.reason
 
-    override fun onOpen(webSocket: WebSocket, response: Response) {
-        webSocket.send(
-            json(
-                    "setup" to
-                        json(
-                            "model" to "models/$model",
-                            "generationConfig" to json("responseModalities" to array("TEXT")),
-                            "inputAudioTranscription" to json("languageCodes" to array()),
-                            "realtimeInputConfig" to
-                                json("automaticActivityDetection" to json("disabled" to true)),
-                        )
-                )
-                .toString()
-        )
+    fun backOff(id: String, reason: Fault, seconds: Long) {
+        routes[id] = Cooldown(reason, System.currentTimeMillis() + seconds * 1000)
     }
 
-    override fun onMessage(webSocket: WebSocket, bytes: ByteString) =
-        onMessage(webSocket, bytes.utf8())
+    fun blockedUntil(): Map<String, Long> = routes.mapValues { it.value.endsAt }
 
-    override fun onMessage(webSocket: WebSocket, text: String) {
-        try {
-            val o = JSONObject(text)
-            if (o.has("setupComplete")) ready.complete(Unit)
-            val content = o.optJSONObject("serverContent") ?: return
-            content.optJSONObject("inputTranscription")?.let { final.append(it.optString("text")) }
-            partial.value =
-                final.toString() +
-                    (content.optJSONObject("interimInputTranscription")?.optString("text") ?: "")
-            if (content.optBoolean("turnComplete") || content.optBoolean("generationComplete"))
-                done.complete(final.toString().trim())
-        } catch (_: Exception) {
-            fail()
-        }
-    }
-
-    private fun fail() {
-        ready.completeExceptionally(Failure(Fault.TEMPORARY))
-        done.complete("")
-    }
-
-    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = fail()
-
-    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = fail()
-
-    private fun send(k: String, v: JSONObject) {
-        if (!socket.send(json("realtimeInput" to json(k to v)).toString()))
-            throw Failure(Fault.TEMPORARY)
-    }
-
-    suspend fun stream(chunks: kotlinx.coroutines.channels.ReceiveChannel<ByteArray>): String {
-        try {
-            withTimeout(9000) { ready.await() }
-            send("activityStart", json())
-            for (b in chunks) send(
-                "audio",
-                json("data" to encode(b), "mimeType" to "audio/pcm;rate=16000"),
-            )
-            send("activityEnd", json())
-            return withTimeout(6000) { done.await() }
-        } finally {
-            socket.cancel()
-        }
-    }
+    fun clear() = routes.clear()
 }
 
 fun extract(o: JSONObject): String {
@@ -154,7 +82,6 @@ class Router(
             .connectTimeout(8, TimeUnit.SECONDS)
             .callTimeout(v.timeout.toLong(), TimeUnit.SECONDS)
             .build()
-    var raw = ""
     var route = ""
 
     fun close() {
@@ -162,35 +89,30 @@ class Router(
         client.dispatcher.cancelAll()
     }
 
-    fun live(): Live? {
-        if (cancelled || !online() || v.live.isBlank()) return null
-        val paid = Health.blocked("Free Batch") && Health.blocked("Free Live")
-        if (
-            !paid && Health.blocked("Free Live") ||
-                paid && (Health.blocked("Paid Live") || !settings.reserve(v))
-        )
-            return null
-        route = if (paid) "Paid Live" else "Free Live"
-        settings.count(route)
-        return Live(client, v.live, if (paid) v.paid else v.free)
-    }
-
-    suspend fun request(format: Boolean, input: JSONObject): String {
-        val model = if (format) v.format else v.batch
+    private suspend fun transcribe(input: JSONObject): String {
         val body =
-            json("model" to model, "store" to false, "input" to array(input))
+            json(
+                "model" to BATCH_TRANSCRIBE_MODEL,
+                "store" to false,
+                "input" to array(input),
+                "generation_config" to json(
+                    "transcription_config" to json("language_codes" to array(v.language.code))
+                ),
+            )
                 .toString()
                 .toRequestBody("application/json".toMediaType())
         var last = Fault.AUTH
         for (paid in listOf(false, true)) {
             val key = if (paid) v.paid else v.free
-            val id = (if (paid) "Paid " else "Free ") + (if (format) "Format" else "Batch")
+            val id = if (paid) "Paid Batch" else "Free Batch"
             if (key.isBlank() || (paid && !v.allow)) continue
-            if (Health.blocked(id)) {
-                last = Fault.LIMIT
+            val cooldown = Health.failure(id)
+            if (cooldown != null) {
+                last = cooldown
                 continue
             }
-            for (attempt in 0..v.retries) {
+            val retries = if (paid) 0 else v.retries.coerceIn(0, 1)
+            for (attempt in 0..retries) {
                 currentCoroutineContext().ensureActive()
                 if (!online()) throw Failure(Fault.OFFLINE)
                 if (paid && !settings.reserve(v)) throw Failure(Fault.BUDGET)
@@ -204,12 +126,11 @@ class Router(
                         .header("x-goog-api-key", key)
                         .post(body)
                         .build()
-                var pause = 60L
+                var retryAfter: Long? = null
                 try {
                     client.newCall(req).execute().use { r ->
                         if (!r.isSuccessful) {
-                            pause =
-                                r.header("Retry-After")?.toLongOrNull()?.coerceIn(1, 86400) ?: 60
+                            retryAfter = r.header("Retry-After")?.toLongOrNull()?.coerceIn(0, 86400)
                             throw Failure(classify(r.code))
                         }
                         val response = JSONObject(r.body!!.string())
@@ -218,7 +139,7 @@ class Router(
                         val result = extract(response)
                         if (result.isBlank()) throw Failure(Fault.EMPTY)
                         settings.succeeded(paid)
-                        if (!format) route = id
+                        route = id
                         return result
                     }
                 } catch (e: Exception) {
@@ -231,55 +152,19 @@ class Router(
                             else -> Fault.INVALID
                         }
                     if (!eligible(last)) throw Failure(last)
-                    if (last != Fault.TEMPORARY || attempt == v.retries) {
-                        Health.until[id] = System.currentTimeMillis() + pause * 1000
+                    if (last != Fault.TEMPORARY || attempt == retries || (retryAfter ?: 0) > 5) {
+                        Health.backOff(id, last, retryAfter ?: 10)
                         break
                     }
-                    delay((300L shl attempt) + Random.nextLong(180))
+                    delay(maxOf(650L, (retryAfter ?: 0) * 1000) + Random.nextLong(200))
                 }
             }
         }
         throw Failure(last)
     }
 
-    suspend fun finish(audio: ByteArray, live: String): String {
-        raw =
-            live.ifBlank {
-                if (!v.recover && v.live.isNotBlank()) throw Failure(Fault.TEMPORARY)
-                settings.count("Batch recoveries")
-                request(
-                    false,
-                    json(
-                        "type" to "audio",
-                        "mime_type" to "audio/wav",
-                        "data" to encode(wav(audio)),
-                    ),
-                )
-            }
-        if (v.mode == "NATIVE_SCRIPT") return raw
-        val needsClean =
-            v.clean ||
-                !v.punctuate ||
-                (v.punctuate && raw.last().isLetterOrDigit() && raw.contains(' '))
-        if (!needsFormat(raw, v.mode) && !needsClean) return raw
-        val rules =
-            (if (v.clean) " Remove filler words." else " Preserve filler words.") +
-                (if (v.punctuate) " Use sentence punctuation." else " Do not add punctuation.")
-        val formatted =
-            request(
-                true,
-                json(
-                    "type" to "text",
-                    "text" to
-                        (v.instructions +
-                            rules +
-                            "\nMode " +
-                            v.mode +
-                            " (ENGLISH means translate into English). Transcript JSON: " +
-                            JSONObject.quote(raw)),
-                ),
-            )
-        if (needsFormat(formatted, "AUTO_ROMAN")) throw Failure(Fault.INVALID)
-        return formatted
+    suspend fun finish(audio: ByteArray): String {
+        val transcript = transcribe(json("type" to "audio", "mime_type" to "audio/wav", "data" to encode(wav(audio))))
+        return localTranscript(transcript, v.language, clean = v.clean, punctuate = v.punctuate)
     }
 }

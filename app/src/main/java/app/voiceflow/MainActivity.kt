@@ -9,14 +9,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import java.util.Date
@@ -113,13 +121,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Text(status + "   " + elapsed + " s")
-                            val partial by Status.partial.collectAsState()
-                            if (partial.isNotEmpty())
-                                Text(
-                                    partial.takeLast(80),
-                                    Modifier.widthIn(max = 290.dp),
-                                    maxLines = 2,
-                                )
                             Row {
                                 Button(onClick = { Session.recording = false }) { Text("Stop") }
                                 TextButton(onClick = { Session.clear() }) { Text("Cancel") }
@@ -130,22 +131,10 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        enableEdgeToEdge()
         refreshPermissions()
         val settings = Settings(this)
-        setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(
-                colorScheme =
-                    if (dark) darkColorScheme(primary = Color(0xFF82DFBC))
-                    else
-                        lightColorScheme(
-                            primary = Color(0xFF11634F),
-                            background = Color(0xFFF6F8F4),
-                        )
-            ) {
-                Surface(color = MaterialTheme.colorScheme.background) { Root(settings) }
-            }
-        }
+        setContent { VoiceFlowTheme { Surface(Modifier.fillMaxSize()) { Root(settings) } } }
     }
 
     @Composable
@@ -207,9 +196,7 @@ class MainActivity : ComponentActivity() {
                 color = MaterialTheme.colorScheme.surface,
             ) {
                 Column(
-                    Modifier.fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text("Set up VoiceFlow", style = MaterialTheme.typography.headlineSmall)
@@ -266,10 +253,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onSkip) { Text("Skip for now") }
                     }
                 }
@@ -278,14 +262,12 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    fun Dashboard(
-        s: Settings,
-        serviceEnabled: Boolean,
-        onRequestMic: () -> Unit,
-    ) {
+    fun Dashboard(s: Settings, serviceEnabled: Boolean, onRequestMic: () -> Unit) {
         var page by remember { mutableIntStateOf(0) }
         var apiEditor by remember { mutableStateOf(false) }
-        var v by remember { mutableStateOf(s.get()) }
+        var saved by remember { mutableStateOf(s.get()) }
+        var v by remember { mutableStateOf(saved) }
+        var saving by remember { mutableStateOf(false) }
         var enabled by remember { mutableStateOf(s.p.getBoolean("enabled", true)) }
         val message by Status.message.collectAsState()
         val result by Status.result.collectAsState()
@@ -298,518 +280,536 @@ class MainActivity : ComponentActivity() {
         }
         val protect = (page == 1 && apiEditor) || (page == 0 && result.isNotEmpty())
         SideEffect {
-            if (protect) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            val flag = WindowManager.LayoutParams.FLAG_SECURE
+            val secure = window.attributes.flags and flag != 0
+            if (protect && !secure) window.addFlags(flag)
+            if (!protect && secure) window.clearFlags(flag)
         }
+        fun chooseLanguage(language: DictationLanguage) {
+            s.selectLanguage(language)
+            v = v.copy(language = language)
+            saved = saved.copy(language = language)
+        }
+
         fun save() {
-            if (runCatching { s.save(v) }.getOrDefault(false)) {
-                Health.until.clear()
-                notice = "Settings saved"
-            } else notice = "Could not save securely"
+            if (saving) return
+            saving = true
+            val draft = v
+            scope.launch {
+                val success =
+                    withContext(Dispatchers.IO) {
+                        runCatching { s.save(draft) }.getOrDefault(false)
+                    }
+                if (success) {
+                    saved = draft.copy(language = v.language)
+                    Health.clear()
+                    notice = "Settings saved"
+                } else notice = "Could not save securely"
+                saving = false
+            }
         }
-        Column(
-            Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 20.dp)
-        ) {
+
+        fun selectPage(index: Int) {
+            page = index
+            apiEditor = false
+            notice = ""
+        }
+
+        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "VoiceFlow",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.headlineMedium,
-                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.voiceflow_mark),
+                        null,
+                        Modifier.padding(9.dp).size(23.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Text("VoiceFlow", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 Switch(
-                    enabled,
-                    {
+                    checked = enabled,
+                    onCheckedChange = {
                         enabled = it
                         s.p.edit().putBoolean("enabled", it).apply()
                         if (!it) Session.clear()
                         Status.disable?.invoke()
                     },
+                    modifier = Modifier.semantics { contentDescription = "Enable dictation" },
                 )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("Home", "API", "Voice", "Usage").forEachIndexed { i, title ->
-                    if (page == i)
-                        FilledTonalButton(
-                            onClick = {
-                                if (i == 1 && apiEditor) {
-                                    apiEditor = false
-                                    notice = ""
-                                }
-                            }
-                        ) {
-                            Text(title)
+
+            Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
+                if ((page == 1 && apiEditor) || page == 2)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(notice, Modifier.weight(1f))
+                        Button(onClick = ::save, enabled = !saving) {
+                            Text(if (saving) "Saving" else "Save")
                         }
-                    else
-                        TextButton(
-                            onClick = {
-                                page = i
-                                apiEditor = false
-                                notice = ""
-                            }
-                        ) {
-                            Text(title)
-                        }
-                }
-            }
-            if ((page == 1 && apiEditor) || page == 2)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(notice, Modifier.weight(1f))
-                    Button(onClick = { save() }) { Text("Save") }
-                }
-            key(page, apiEditor) {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    when (page) {
-                        0 -> {
-                            val saved = s.get()
-                            val hasKey = saved.free.isNotBlank()
-                            val idle =
-                                enabled && !Session.active && !retry && result.isEmpty()
-                            val cardTitle =
-                                when {
-                                    !enabled -> "Paused"
-                                    !idle -> message
-                                    !allowed && !hasKey -> "Finish setup"
-                                    !allowed -> "Microphone required"
-                                    !hasKey -> "Gemini key required"
-                                    else -> message
-                                }
-                            val cardDetail =
-                                when {
-                                    !idle -> null
-                                    !allowed && !hasKey ->
-                                        "Allow microphone access and add a Gemini key before recording."
-                                    !allowed -> "Allow microphone access to start recording."
-                                    !hasKey -> "Add your Gemini API key in API setup to start recording."
-                                    else -> null
-                                }
-                            val ctaLabel =
-                                when {
-                                    Session.active -> "Cancel"
-                                    !allowed -> "Allow microphone"
-                                    !hasKey -> "Open API setup"
-                                    else -> "Record a note"
-                                }
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .background(Color(0xFF103F36), RoundedCornerShape(26.dp))
-                                    .padding(24.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Text(
-                                    "DICTATION   /   " + saved.mode.replace('_', ' '),
-                                    color = Color(0xFF9EEACB),
-                                    fontSize = 12.sp,
-                                )
-                                Text(
-                                    cardTitle,
-                                    color = Color.White,
-                                    fontSize = 26.sp,
-                                )
-                                if (cardDetail != null) {
-                                    Text(
-                                        cardDetail,
-                                        color = Color(0xFFD5F5E7),
-                                        fontSize = 14.sp,
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        when {
-                                            Session.active -> Session.clear()
-                                            !allowed -> onRequestMic()
-                                            !hasKey -> {
-                                                apiEditor = false
-                                                page = 1
-                                                notice = ""
-                                            }
-                                            else -> Session.start(this@MainActivity)
-                                        }
-                                    },
-                                    enabled = enabled && !retry,
+                    }
+                key(page, apiEditor) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        when (page) {
+                            0 -> {
+                                val hasKey = saved.free.isNotBlank()
+                                val idle = enabled && !Session.active && !retry && result.isEmpty()
+                                val cardTitle =
+                                    when {
+                                        !enabled -> "Paused"
+                                        !idle -> message
+                                        !allowed && !hasKey -> "Finish setup"
+                                        !allowed -> "Microphone required"
+                                        !hasKey -> "Gemini key required"
+                                        else -> message
+                                    }
+                                val cardDetail =
+                                    when {
+                                        !idle -> null
+                                        !allowed && !hasKey ->
+                                            "Allow microphone access and add a Gemini key before recording."
+                                        !allowed -> "Allow microphone access to start recording."
+                                        !hasKey ->
+                                            "Add your Gemini API key in API setup to start recording."
+                                        else -> null
+                                    }
+                                val ctaLabel =
+                                    when {
+                                        Session.active -> "Cancel"
+                                        !allowed -> "Allow microphone"
+                                        !hasKey -> "Open API setup"
+                                        else -> "Record a note"
+                                    }
+                                Text("Dictation", style = MaterialTheme.typography.headlineLarge)
+                                RecordingLanguagePicker(v.language, ::chooseLanguage)
+                                Card(
                                     colors =
-                                        ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFAEF3CE),
-                                            contentColor = Color(0xFF103F36),
+                                        CardDefaults.cardColors(
+                                            containerColor =
+                                                MaterialTheme.colorScheme.primaryContainer
                                         ),
-                                ) {
-                                    Text(ctaLabel)
-                                }
-                            }
-                            if (!allowed || !serviceEnabled || !hasKey) {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.large,
                                 ) {
                                     Column(
-                                        Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        Modifier.padding(22.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         Text(
-                                            "Missing setup steps",
-                                            style = MaterialTheme.typography.titleMedium,
+                                            v.language.output,
+                                            style = MaterialTheme.typography.labelLarge,
                                         )
-                                        if (!allowed) {
-                                            Text("• Microphone permission is required to record dictation.")
-                                        }
-                                        if (!serviceEnabled) {
-                                            Text("• VoiceFlow dictation accessibility service is off — turn it on to show the floating mic over other apps.")
-                                        }
-                                        if (!hasKey) {
-                                            Text("• Gemini API key is not configured yet.")
-                                        }
-                                    }
-                                }
-                            }
-                            if (result.isNotEmpty()) {
-                                Text(result, style = MaterialTheme.typography.titleMedium)
-                                Button(
-                                    onClick = {
-                                        getSystemService(ClipboardManager::class.java)
-                                            .setPrimaryClip(
-                                                ClipData.newPlainText("Dictation", result)
+                                        Text(
+                                            cardTitle,
+                                            style = MaterialTheme.typography.headlineMedium,
+                                        )
+                                        if (cardDetail != null)
+                                            Text(
+                                                cardDetail,
+                                                style = MaterialTheme.typography.bodyMedium,
                                             )
-                                    }
-                                ) {
-                                    Text("Copy transcript")
-                                }
-                            }
-                            if (retry || result.isNotEmpty()) {
-                                Text("Kept in memory for five minutes or until cleared.")
-                                Row {
-                                    if (retry)
                                         Button(
                                             onClick = {
-                                                if (!Session.active)
-                                                    Session.begin(applicationContext, true)
-                                            }
-                                        ) {
-                                            Text("Retry")
-                                        }
-                                    TextButton(onClick = { Session.clear() }) { Text("Discard") }
-                                }
-                            }
-                            Text(
-                                "Today · " +
-                                    s.p.getInt(s.periods().first() + "Sessions", 0) +
-                                    " recordings · " +
-                                    s.p.getInt(s.periods().first() + "Audio seconds", 0) +
-                                    " s"
-                            )
-                            Text("Set up dictation", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "VoiceFlow sends recordings to Google Gemini. Free-tier data may be used to improve Google products. Avoid sensitive speech."
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    apiEditor = false
-                                    page = 1
-                                    notice = ""
-                                }
-                            ) {
-                                Text(
-                                    if (!hasKey) "1   Add a Gemini key"
-                                    else "1   Key configured"
-                                )
-                            }
-                            OutlinedButton(onClick = onRequestMic) {
-                                Text(
-                                    if (allowed) "2   Microphone allowed"
-                                    else "2   Allow microphone"
-                                )
-                            }
-                            Text(
-                                "Accessibility lets VoiceFlow inspect focused editors and keyboard visibility and insert text at your cursor. Turn it on for dictation across apps."
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    startActivity(
-                                        Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)
-                                    )
-                                }
-                            ) {
-                                Text(
-                                    if (serviceEnabled) "3   Accessibility connected"
-                                    else "3   Open accessibility settings"
-                                )
-                            }
-                            Text(
-                                "Open a text field with Gboard. Drag the green mic to move it. Tap to speak, then stop. VoiceFlow never sends messages."
-                            )
-                        }
-                        1 -> if (!apiEditor) {
-                            val saved = s.get()
-                            Text("API setup", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "API keys are edited inside a protected screen that blocks screenshots and screen sharing. Because of this protection, the key editor is hidden in streamed previews and should be opened on a physical device."
-                            )
-                            Text(
-                                "Free key: " +
-                                    (if (saved.free.isNotBlank()) "Configured" else "Not set") +
-                                    " · Paid fallback: " +
-                                    (if (saved.paid.isNotBlank()) "Configured" else "Not set")
-                            )
-                            Button(
-                                onClick = {
-                                    v = s.get()
-                                    notice = ""
-                                    apiEditor = true
-                                }
-                            ) {
-                                Text("Open protected key editor")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    apiEditor = false
-                                    page = 0
-                                    notice = ""
-                                }
-                            ) {
-                                Text("Go Home")
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    apiEditor = false
-                                    notice = ""
-                                }
-                            ) {
-                                Text("Back to API setup")
-                            }
-                            Text("Gemini projects", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "Use separate projects. Check billing in Google AI Studio. Project labels here cannot verify billing status."
-                            )
-                            for (paid in listOf(false, true)) {
-                                val label = if (paid) "Paid" else "Free"
-                                val value = if (paid) v.paid else v.free
-                                var show by remember { mutableStateOf(false) }
-                                var confirm by remember { mutableStateOf(false) }
-                                OutlinedTextField(
-                                    value,
-                                    {
-                                        v =
-                                            if (paid) v.copy(paid = it.trim())
-                                            else v.copy(free = it.trim())
-                                    },
-                                    Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                    label = { Text("$label API key") },
-                                    visualTransformation =
-                                        if (show) VisualTransformation.None
-                                        else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        TextButton(onClick = { show = !show }) {
-                                            Text(if (show) "Hide" else "Show")
-                                        }
-                                    },
-                                )
-                                val last = s.p.getLong("$label ok", 0)
-                                Text(
-                                    (if (s.p.contains(label.lowercase())) "Local override"
-                                    else "Build default") +
-                                        " · Last REST success " +
-                                        if (last > 0) Date(last).toString() else "—",
-                                    fontSize = 12.sp,
-                                )
-                                TextButton(
-                                    enabled = value.isNotBlank(),
-                                    onClick = {
-                                        if (paid && !confirm) {
-                                            confirm = true
-                                            return@TextButton
-                                        }
-                                        confirm = false
-                                        val model = v.batch
-                                        scope.launch {
-                                            notice = "Checking…"
-                                            notice =
-                                                withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                            require(
-                                                                model.matches(
-                                                                    Regex("[a-zA-Z0-9.-]+")
-                                                                )
-                                                            )
-                                                            OkHttpClient.Builder()
-                                                                .followRedirects(false)
-                                                                .build()
-                                                                .newCall(
-                                                                    Request.Builder()
-                                                                        .url("$api/models/$model")
-                                                                        .header(
-                                                                            "x-goog-api-key",
-                                                                            value,
-                                                                        )
-                                                                        .build()
-                                                                )
-                                                                .execute()
-                                                                .use {
-                                                                    if (it.isSuccessful)
-                                                                        "Model visible"
-                                                                    else "HTTP " + it.code
-                                                                }
-                                                        }
-                                                        .getOrDefault("Check key or network")
+                                                when {
+                                                    Session.active -> Session.clear()
+                                                    !allowed -> onRequestMic()
+                                                    !hasKey -> selectPage(1)
+                                                    else -> Session.start(this@MainActivity)
                                                 }
+                                            },
+                                            enabled = enabled && !retry,
+                                        ) {
+                                            if (idle && allowed && hasKey) {
+                                                Icon(
+                                                    painterResource(R.drawable.record_mark),
+                                                    null,
+                                                    Modifier.size(18.dp),
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                            }
+                                            Text(ctaLabel)
                                         }
-                                    },
-                                ) {
-                                    Text(
-                                        if (confirm) "Confirm paid model lookup"
-                                        else "Check $label batch model"
-                                    )
-                                }
-                            }
-                            Toggle("Automatic paid fallback", v.allow) { v = v.copy(allow = it) }
-                            Text(
-                                "Set a conservative estimate per paid attempt. Zero blocks paid inference. Local estimates cannot cap your Google bill."
-                            )
-                            Num("Paise per attempt", v.price, 100000) { v = v.copy(price = it) }
-                            Num("Monthly limit in paise", v.cap, 10000000) { v = v.copy(cap = it) }
-                            Toggle("Batch recovery", v.recover) { v = v.copy(recover = it) }
-                            Field("Live model · empty for batch only", v.live) {
-                                v = v.copy(live = it.trim())
-                            }
-                            Field("Batch model", v.batch) { v = v.copy(batch = it.trim()) }
-                            Field("Formatting model", v.format) { v = v.copy(format = it.trim()) }
-                            Num("Retries per REST route", v.retries, 2) { v = v.copy(retries = it) }
-                            Num("REST timeout in seconds", v.timeout, 60) {
-                                v = v.copy(timeout = it.coerceAtLeast(1))
-                            }
-                            TextButton(
-                                onClick = {
-                                    v = v.copy(free = "", paid = "", allow = false)
-                                    save()
-                                }
-                            ) {
-                                Text("Clear both keys")
-                            }
-                            TextButton(
-                                onClick = {
-                                    s.p
-                                        .edit()
-                                        .remove("free")
-                                        .remove("paid")
-                                        .putBoolean("allow", false)
-                                        .apply()
-                                    v = s.get()
-                                    notice = "Keys restored"
-                                }
-                            ) {
-                                Text("Restore build keys")
-                            }
-                        }
-                        2 -> {
-                            Text("Output language", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "Auto preserves code-switching. English mode requests translation. Native keeps Gemini’s original transcript."
-                            )
-                            modes.forEach { mode ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(v.mode == mode, { v = v.copy(mode = mode) })
-                                    Text(mode.replace('_', ' '))
-                                }
-                            }
-                            Num("Recording limit in seconds", v.seconds, 120) {
-                                v = v.copy(seconds = it.coerceAtLeast(1))
-                            }
-                            Toggle("Remove filler words", v.clean) { v = v.copy(clean = it) }
-                            Toggle("Add punctuation", v.punctuate) { v = v.copy(punctuate = it) }
-                            Text(
-                                "These options apply to Roman and English output. Extra formatting may use another request."
-                            )
-                            Field("Formatting instructions", v.instructions) {
-                                v = v.copy(instructions = it)
-                            }
-                            TextButton(onClick = { v = v.copy(instructions = prompt) }) {
-                                Text("Restore instructions")
-                            }
-                            Text("Floating microphone", style = MaterialTheme.typography.titleLarge)
-                            var haptic by remember {
-                                mutableStateOf(s.p.getBoolean("haptic", true))
-                            }
-                            Toggle("Haptic feedback", haptic) {
-                                haptic = it
-                                s.p.edit().putBoolean("haptic", it).apply()
-                            }
-                            var size by remember {
-                                mutableFloatStateOf(s.p.getInt("size", 56).toFloat())
-                            }
-                            Text("Button size   " + size.toInt() + " dp")
-                            Slider(
-                                value = size,
-                                onValueChange = { size = it },
-                                valueRange = 48f..80f,
-                                onValueChangeFinished = {
-                                    s.p.edit().putInt("size", size.toInt()).apply()
-                                },
-                            )
-                            TextButton(
-                                onClick = {
-                                    s.p.edit().remove("x").remove("y").apply()
-                                    Status.disable?.invoke()
-                                }
-                            ) {
-                                Text("Reset position")
-                            }
-                        }
-                        else -> {
-                            Text("Last route   " + s.p.getString("route", "—"))
-                            Text(
-                                "Paid amounts are estimated reservations, including failed attempts."
-                            )
-                            for (period in s.periods()) {
-                                Text(period, style = MaterialTheme.typography.titleLarge)
-                                fun total(k: String) = s.p.getInt(period + k, 0)
-                                for (name in
-                                    listOf(
-                                        "Sessions",
-                                        "Successes",
-                                        "Failures",
-                                        "Audio seconds",
-                                        "Free Live",
-                                        "Free Batch",
-                                        "Paid Live",
-                                        "Paid Batch",
-                                        "Free Format",
-                                        "Paid Format",
-                                        "Batch recoveries",
-                                        "Paid paise",
-                                        "Mean processing ms",
-                                    )) {
-                                    Row {
-                                        Text(name, Modifier.weight(1f))
-                                        Text(
-                                            (if (name.startsWith("Mean"))
-                                                    total("Processing ms") /
-                                                        maxOf(1, total("Successes"))
-                                                else total(name))
-                                                .toString()
-                                        )
                                     }
                                 }
+                                if (result.isNotEmpty()) {
+                                    Text(result, style = MaterialTheme.typography.titleMedium)
+                                    Button(
+                                        onClick = {
+                                            getSystemService(ClipboardManager::class.java)
+                                                .setPrimaryClip(
+                                                    ClipData.newPlainText("Dictation", result)
+                                                )
+                                        }
+                                    ) {
+                                        Text("Copy transcript")
+                                    }
+                                }
+                                if (retry || result.isNotEmpty()) {
+                                    Text("Kept in memory for five minutes or until cleared.")
+                                    Row {
+                                        if (retry)
+                                            Button(
+                                                onClick = {
+                                                    if (!Session.active)
+                                                        Session.begin(applicationContext, true)
+                                                }
+                                            ) {
+                                                Text("Retry")
+                                            }
+                                        TextButton(onClick = { Session.clear() }) {
+                                            Text("Discard")
+                                        }
+                                    }
+                                }
+                                if (!serviceEnabled) {
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(
+                                            Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                "Floating microphone",
+                                                style = MaterialTheme.typography.titleMedium,
+                                            )
+                                            Text(
+                                                "Enable VoiceFlow in Android Accessibility to dictate into other apps."
+                                            )
+                                            TextButton(
+                                                onClick = {
+                                                    startActivity(
+                                                        Intent(
+                                                            SystemSettings
+                                                                .ACTION_ACCESSIBILITY_SETTINGS
+                                                        )
+                                                    )
+                                                }
+                                            ) {
+                                                Text("Open accessibility settings")
+                                            }
+                                        }
+                                    }
+                                } else if (allowed && hasKey) {
+                                    Text(
+                                        "In another app, tap the floating mic to record. Tap it again to insert the transcript.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    "VoiceFlow sends recordings to Gemini. Google may use free-tier data to improve its products.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            Text(
-                                "Diagnostics • Android " +
-                                    android.os.Build.VERSION.SDK_INT +
-                                    " • " +
-                                    message
-                            )
-                            Health.until
-                                .filterValues { it > System.currentTimeMillis() }
-                                .forEach { (k, t) -> Text("$k paused until " + Date(t)) }
+                            1 ->
+                                if (!apiEditor) {
+                                    Text("API setup", style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        "API keys are edited inside a protected screen that blocks screenshots and screen sharing. Because of this protection, the key editor is hidden in streamed previews and should be opened on a physical device."
+                                    )
+                                    Text(
+                                        "Free key: " +
+                                            (if (saved.free.isNotBlank()) "Configured"
+                                            else "Not set") +
+                                            " · Paid fallback: " +
+                                            (if (saved.paid.isNotBlank()) "Configured"
+                                            else "Not set")
+                                    )
+                                    Button(
+                                        onClick = {
+                                            v = s.get()
+                                            notice = ""
+                                            apiEditor = true
+                                        }
+                                    ) {
+                                        Text("Open protected key editor")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            apiEditor = false
+                                            page = 0
+                                            notice = ""
+                                        }
+                                    ) {
+                                        Text("Go Home")
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = {
+                                            apiEditor = false
+                                            notice = ""
+                                        }
+                                    ) {
+                                        Text("Back to API setup")
+                                    }
+                                    Text(
+                                        "Gemini projects",
+                                        style = MaterialTheme.typography.titleLarge,
+                                    )
+                                    Text(
+                                        "Use separate projects. Check billing in Google AI Studio. Project labels here cannot verify billing status."
+                                    )
+                                    for (paid in listOf(false, true)) {
+                                        val label = if (paid) "Paid" else "Free"
+                                        val value = if (paid) v.paid else v.free
+                                        var show by remember { mutableStateOf(false) }
+                                        var confirm by remember { mutableStateOf(false) }
+                                        OutlinedTextField(
+                                            value,
+                                            {
+                                                v =
+                                                    if (paid) v.copy(paid = it.trim())
+                                                    else v.copy(free = it.trim())
+                                            },
+                                            Modifier.fillMaxWidth(),
+                                            singleLine = true,
+                                            label = { Text("$label API key") },
+                                            visualTransformation =
+                                                if (show) VisualTransformation.None
+                                                else PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                TextButton(onClick = { show = !show }) {
+                                                    Text(if (show) "Hide" else "Show")
+                                                }
+                                            },
+                                        )
+                                        val last = s.p.getLong("$label ok", 0)
+                                        Text(
+                                            (if (s.p.contains(label.lowercase())) "Local override"
+                                            else "Build default") +
+                                                " · Last REST success " +
+                                                if (last > 0) Date(last).toString() else "—",
+                                            fontSize = 12.sp,
+                                        )
+                                        TextButton(
+                                            enabled = value.isNotBlank(),
+                                            onClick = {
+                                                if (paid && !confirm) {
+                                                    confirm = true
+                                                    return@TextButton
+                                                }
+                                                confirm = false
+                                                val model = BATCH_TRANSCRIBE_MODEL
+                                                scope.launch {
+                                                    notice = "Checking…"
+                                                    notice =
+                                                        withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                    require(
+                                                                        model.matches(
+                                                                            Regex("[a-zA-Z0-9.-]+")
+                                                                        )
+                                                                    )
+                                                                    OkHttpClient.Builder()
+                                                                        .followRedirects(false)
+                                                                        .build()
+                                                                        .newCall(
+                                                                            Request.Builder()
+                                                                                .url(
+                                                                                    "$api/models/$model"
+                                                                                )
+                                                                                .header(
+                                                                                    "x-goog-api-key",
+                                                                                    value,
+                                                                                )
+                                                                                .build()
+                                                                        )
+                                                                        .execute()
+                                                                        .use {
+                                                                            if (it.isSuccessful)
+                                                                                "Model visible"
+                                                                            else "HTTP " + it.code
+                                                                        }
+                                                                }
+                                                                .getOrDefault(
+                                                                    "Check key or network"
+                                                                )
+                                                        }
+                                                }
+                                            },
+                                        ) {
+                                            Text(
+                                                if (confirm) "Confirm paid model lookup"
+                                                else "Check $label batch model"
+                                            )
+                                        }
+                                    }
+                                    Toggle("Automatic paid fallback", v.allow) {
+                                        v = v.copy(allow = it)
+                                    }
+                                    Text(
+                                        "Set a conservative estimate per paid attempt. Zero blocks paid inference. Local estimates cannot cap your Google bill."
+                                    )
+                                    Num("Paise per attempt", v.price, 100000) {
+                                        v = v.copy(price = it)
+                                    }
+                                    Num("Monthly limit in paise", v.cap, 10000000) {
+                                        v = v.copy(cap = it)
+                                    }
+                                    Text(
+                                        "Speech uses Gemini Transcribe. Gujinglish conversion runs on your phone."
+                                    )
+                                    Num("Free batch retries", v.retries, 1) {
+                                        v = v.copy(retries = it)
+                                    }
+                                    Num("REST timeout in seconds", v.timeout, 60) {
+                                        v = v.copy(timeout = it.coerceAtLeast(1))
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            v = v.copy(free = "", paid = "", allow = false)
+                                            save()
+                                        }
+                                    ) {
+                                        Text("Clear both keys")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            s.p
+                                                .edit()
+                                                .remove("free")
+                                                .remove("paid")
+                                                .putBoolean("allow", false)
+                                                .apply()
+                                            v = s.get()
+                                            saved = v
+                                            notice = "Keys restored"
+                                        }
+                                    ) {
+                                        Text("Restore build keys")
+                                    }
+                                }
+                            2 -> {
+                                RecordingLanguagePicker(v.language, ::chooseLanguage)
+                                Text(
+                                    "The transcript appears in English letters after you stop recording."
+                                )
+                                Num("Recording limit in seconds", v.seconds, 120) {
+                                    v = v.copy(seconds = it.coerceAtLeast(1))
+                                }
+                                Toggle("Remove filler words", v.clean) { v = v.copy(clean = it) }
+                                Toggle("Add punctuation", v.punctuate) {
+                                    v = v.copy(punctuate = it)
+                                }
+                                Text("These options apply on your phone.")
+                                Text(
+                                    "Floating microphone",
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                                var haptic by remember {
+                                    mutableStateOf(s.p.getBoolean("haptic", true))
+                                }
+                                Toggle("Haptic feedback", haptic) {
+                                    haptic = it
+                                    s.p.edit().putBoolean("haptic", it).apply()
+                                }
+                                var size by remember {
+                                    mutableFloatStateOf(s.p.getInt("size", 56).toFloat())
+                                }
+                                Text("Button size   " + size.toInt() + " dp")
+                                Slider(
+                                    value = size,
+                                    onValueChange = { size = it },
+                                    valueRange = 48f..80f,
+                                    onValueChangeFinished = {
+                                        s.p.edit().putInt("size", size.toInt()).apply()
+                                    },
+                                )
+                                TextButton(
+                                    onClick = {
+                                        s.p.edit().remove("x").remove("y").apply()
+                                        Status.disable?.invoke()
+                                    }
+                                ) {
+                                    Text("Reset position")
+                                }
+                            }
+                            else -> UsageScreen(s, message)
                         }
                     }
                 }
+            }
+            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                VoiceFlowNavigation(page, ::selectPage)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceFlowNavigation(page: Int, onSelect: (Int) -> Unit) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp)) {
+            listOf(
+                    0 to ("Home" to R.drawable.nav_home),
+                    2 to ("Voice" to R.drawable.nav_voice),
+                    3 to ("Usage" to R.drawable.nav_usage),
+                    1 to ("API" to R.drawable.nav_api),
+                )
+                .forEach { (index, item) ->
+                    val selected = index == page
+                    val tint =
+                        if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(
+                        Modifier.weight(1f)
+                            .heightIn(min = 58.dp)
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab,
+                                onClick = { onSelect(index) },
+                            )
+                            .padding(vertical = 3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color =
+                                if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                else Color.Transparent,
+                        ) {
+                            Icon(
+                                painterResource(item.second),
+                                contentDescription = null,
+                                modifier =
+                                    Modifier.padding(horizontal = 17.dp, vertical = 4.dp)
+                                        .size(22.dp),
+                                tint = tint,
+                            )
+                        }
+                        Text(item.first, color = tint, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+        }
+    }
+}
+
+@Composable
+private fun RecordingLanguagePicker(
+    selected: DictationLanguage,
+    onSelect: (DictationLanguage) -> Unit,
+) {
+    Column {
+        Text("Recording language", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DictationLanguage.entries.forEach { language ->
+                FilterChip(
+                    selected = selected == language,
+                    onClick = { onSelect(language) },
+                    label = { Text(language.label) },
+                )
             }
         }
     }
