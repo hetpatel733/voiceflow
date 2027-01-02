@@ -69,36 +69,28 @@ object Access {
 
     @Composable
     fun VoiceSettings(s: Settings) {
-        Text(
-            "Floating microphone",
-            style = MaterialTheme.typography.titleLarge,
-        )
-        var haptic by remember {
-            mutableStateOf(s.p.getBoolean("haptic", true))
-        }
-        Toggle("Haptic feedback", haptic) {
-            haptic = it
-            s.p.edit().putBoolean("haptic", it).apply()
-        }
-        var size by remember {
-            mutableFloatStateOf(s.p.getInt("size", 56).toFloat())
-        }
-        Text("Button size   " + size.toInt() + " dp")
-        Slider(
-            value = size,
-            onValueChange = { size = it },
-            valueRange = 48f..80f,
-            onValueChangeFinished = {
-                s.p.edit().putInt("size", size.toInt()).apply()
-            },
-        )
-        TextButton(
-            onClick = {
-                s.p.edit().remove("x").remove("y").apply()
-                Status.disable?.invoke()
+        Group("Floating microphone") {
+            var haptic by remember { mutableStateOf(s.p.getBoolean("haptic", true)) }
+            Toggle("Haptic feedback", haptic) {
+                haptic = it
+                s.p.edit().putBoolean("haptic", it).apply()
             }
-        ) {
-            Text("Reset position")
+            var size by remember { mutableFloatStateOf(s.p.getInt("size", 56).toFloat()) }
+            Text("Button size   " + size.toInt() + " dp")
+            Slider(
+                value = size,
+                onValueChange = { size = it },
+                valueRange = 48f..80f,
+                onValueChangeFinished = { s.p.edit().putInt("size", size.toInt()).apply() },
+            )
+            OutlinedButton(
+                onClick = {
+                    s.p.edit().remove("x").remove("y").apply()
+                    Status.disable?.invoke()
+                }
+            ) {
+                Text("Reset position")
+            }
         }
         PaymentAppSettings(s)
     }
@@ -108,15 +100,18 @@ object Access {
 private fun PaymentAppSettings(s: Settings) {
     var guard by remember { mutableStateOf(s.paymentGuard()) }
     var choosing by remember { mutableStateOf(false) }
-    Text("Payment apps", style = MaterialTheme.typography.titleLarge)
-    Toggle("Turn off for payment apps", guard) {
-        guard = it
-        s.p.edit().putBoolean("payment_guard", it).apply()
+    Group("Payment apps") {
+        Toggle("Turn off for payment apps", guard) {
+            guard = it
+            s.p.edit().putBoolean("payment_guard", it).apply()
+        }
+        Hint(
+            "Some payment apps refuse to open while VoiceFlow is on. VoiceFlow turns itself off when you open one. If the app still complains, close it and open it again. Turn VoiceFlow back on from its Quick Settings tile or Accessibility settings."
+        )
+        OutlinedButton(onClick = { choosing = true }, enabled = guard) {
+            Text("Choose payment apps")
+        }
     }
-    Text(
-        "Some payment apps refuse to open while VoiceFlow is on. VoiceFlow turns itself off when you open one. If the app still complains, close it and open it again. Turn VoiceFlow back on from its Quick Settings tile or Accessibility settings."
-    )
-    TextButton(onClick = { choosing = true }, enabled = guard) { Text("Choose payment apps") }
     if (choosing) PaymentAppDialog(s) { choosing = false }
 }
 

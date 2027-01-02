@@ -3,6 +3,7 @@ package app.voiceflow
 import android.Manifest
 import android.content.*
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,19 +12,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 
@@ -63,7 +64,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         capture = token != null
-        if (capture) setTheme(android.R.style.Theme_Material_Dialog_NoActionBar)
         super.onCreate(savedInstanceState)
         if (capture) {
             if (Session.id != token || !Session.active || savedInstanceState != null) {
@@ -75,29 +75,10 @@ class MainActivity : ComponentActivity() {
                     WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                     WindowManager.LayoutParams.FLAG_SECURE
             )
-            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            window.setGravity(android.view.Gravity.TOP)
+            enableEdgeToEdge()
             Session.dismiss = { finish() }
             setContent {
-                MaterialTheme(colorScheme = darkColorScheme()) {
-                    Surface {
-                        Column(Modifier.padding(12.dp)) {
-                            val status by Status.message.collectAsState()
-                            var elapsed by remember { mutableIntStateOf(0) }
-                            LaunchedEffect(Unit) {
-                                while (true) {
-                                    delay(1000)
-                                    elapsed++
-                                }
-                            }
-                            Text(status + "   " + elapsed + " s")
-                            Row {
-                                Button(onClick = { Session.recording = false }) { Text("Stop") }
-                                TextButton(onClick = { Session.clear() }) { Text("Cancel") }
-                            }
-                        }
-                    }
-                }
+                VoiceFlowTheme { Surface(Modifier.fillMaxSize()) { RecordingScreen() } }
             }
             return
         }
@@ -105,6 +86,40 @@ class MainActivity : ComponentActivity() {
         refreshPermissions()
         val settings = Settings(this).apply { forgetGemini() }
         setContent { VoiceFlowTheme { Surface(Modifier.fillMaxSize()) { Root(settings) } } }
+    }
+
+    @Composable
+    private fun RecordingScreen() {
+        val status by Status.message.collectAsState()
+        var elapsed by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(1000)
+                elapsed++
+            }
+        }
+        Column(
+            Modifier.fillMaxSize().systemBarsPadding().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(1f))
+            Text(status, style = MaterialTheme.typography.titleMedium)
+            Text(
+                DateUtils.formatElapsedTime(elapsed.toLong()),
+                style = MaterialTheme.typography.displayLarge,
+            )
+            Spacer(Modifier.weight(1f))
+            RecordButton("Stop", WaveView.Mode.LISTENING, enabled = true) {
+                Session.recording = false
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = { Session.clear() },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text("Cancel")
+            }
+        }
     }
 
     @Composable
@@ -153,71 +168,63 @@ class MainActivity : ComponentActivity() {
         onOpenAccess: () -> Unit,
         onSkip: () -> Unit,
     ) {
-        Box(
-            Modifier.fillMaxSize().systemBarsPadding().padding(20.dp),
-            contentAlignment = Alignment.Center,
+        Column(
+            Modifier.fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .systemBarsPadding()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp),
-                shape = RoundedCornerShape(28.dp),
-                tonalElevation = 6.dp,
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text("Set up VoiceFlow", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        Access.SETUP_INTRO
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "1. Microphone · " + if (micAllowed) "Allowed" else "Required",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                "Used to record your voice when you tap dictate. The recording stays on your phone."
-                            )
-                            Button(onClick = onRequestMic, enabled = !micAllowed) {
-                                Text(if (micAllowed) "Microphone allowed" else "Allow microphone")
-                            }
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "2. ${Access.STEP_NAME} · " +
-                                    if (accessEnabled) "Enabled" else "Required",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(Access.STEP_PURPOSE)
-                            Text(Access.STEP_HELP, fontSize = 13.sp)
-                            Button(onClick = onOpenAccess, enabled = !accessEnabled) {
-                                Text(if (accessEnabled) Access.STEP_DONE else Access.STEP_ACTION)
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onSkip) { Text("Skip for now") }
-                    }
-                }
+            Mark(56.dp)
+            Text("Set up VoiceFlow", style = MaterialTheme.typography.displaySmall)
+            Hint(Access.SETUP_INTRO)
+            Group("1. Microphone · " + if (micAllowed) "Allowed" else "Required") {
+                Hint(
+                    "Used to record your voice when you tap dictate. The recording stays on your phone."
+                )
+                StepButton(
+                    if (micAllowed) "Microphone allowed" else "Allow microphone",
+                    micAllowed,
+                    onRequestMic,
+                )
             }
+            Group("2. ${Access.STEP_NAME} · " + if (accessEnabled) "Enabled" else "Required") {
+                Hint(Access.STEP_PURPOSE)
+                Hint(Access.STEP_HELP)
+                StepButton(
+                    if (accessEnabled) Access.STEP_DONE else Access.STEP_ACTION,
+                    accessEnabled,
+                    onOpenAccess,
+                )
+            }
+            TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Skip for now")
+            }
+        }
+    }
+
+    @Composable
+    private fun StepButton(label: String, done: Boolean, onClick: () -> Unit) {
+        Button(
+            onClick = onClick,
+            enabled = !done,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        ) {
+            if (done) {
+                Icon(painterResource(R.drawable.done_mark), null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(label)
+        }
+    }
+
+    @Composable
+    private fun Mark(size: Dp) {
+        Surface(
+            shape = RoundedCornerShape(size * 0.3f),
+            color = MaterialTheme.colorScheme.primary,
+        ) {
+            Icon(painterResource(R.drawable.voiceflow_mark), null, Modifier.size(size))
         }
     }
 
@@ -271,17 +278,7 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Icon(
-                        painterResource(R.drawable.voiceflow_mark),
-                        null,
-                        Modifier.padding(9.dp).size(23.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
+                Mark(36.dp)
                 Text("VoiceFlow", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 if (Access.PAUSABLE) Switch(
                     checked = enabled,
@@ -297,8 +294,15 @@ class MainActivity : ComponentActivity() {
 
             Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
                 if (page == 1)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(notice, Modifier.weight(1f))
+                    Row(
+                        Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Voice", style = MaterialTheme.typography.headlineLarge)
+                            if (notice.isNotEmpty()) Hint(notice)
+                        }
                         Button(onClick = ::save, enabled = !saving) {
                             Text(if (saving) "Saving" else "Save")
                         }
@@ -308,7 +312,7 @@ class MainActivity : ComponentActivity() {
                         Modifier.fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         when (page) {
                             0 -> {
@@ -316,15 +320,14 @@ class MainActivity : ComponentActivity() {
                                 val cardTitle =
                                     when {
                                         !enabled -> "Paused"
-                                        !idle -> message
+                                        !idle || message != "Ready" && allowed -> message
                                         !allowed -> "Microphone required"
-                                        else -> message
+                                        else -> "Ready to listen"
                                     }
                                 val cardDetail =
                                     when {
-                                        !idle -> null
-                                        !allowed -> "Allow microphone access to start recording."
-                                        else -> null
+                                        idle && !allowed -> "Allow microphone access to start recording."
+                                        else -> v.language.output
                                     }
                                 val ctaLabel =
                                     when {
@@ -332,112 +335,71 @@ class MainActivity : ComponentActivity() {
                                         !allowed -> "Allow microphone"
                                         else -> "Record a note"
                                     }
-                                Text("Dictation", style = MaterialTheme.typography.headlineLarge)
-                                RecordingLanguagePicker(v.language, ::chooseLanguage)
-                                Card(
-                                    colors =
-                                        CardDefaults.cardColors(
-                                            containerColor =
-                                                MaterialTheme.colorScheme.primaryContainer
-                                        ),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = MaterialTheme.shapes.large,
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(cardTitle, style = MaterialTheme.typography.displaySmall)
+                                    Hint(cardDetail)
+                                }
+                                RecordButton(
+                                    label = ctaLabel,
+                                    mode =
+                                        if (Session.active) WaveView.Mode.WRITING
+                                        else WaveView.Mode.IDLE,
+                                    enabled = enabled && !retry,
                                 ) {
-                                    Column(
-                                        Modifier.padding(22.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Text(
-                                            v.language.output,
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                        Text(
-                                            cardTitle,
-                                            style = MaterialTheme.typography.headlineMedium,
-                                        )
-                                        if (cardDetail != null)
-                                            Text(
-                                                cardDetail,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                            )
-                                        Button(
-                                            onClick = {
-                                                when {
-                                                    Session.active -> Session.clear()
-                                                    !allowed -> onRequestMic()
-                                                    else -> Session.start(this@MainActivity)
+                                    when {
+                                        Session.active -> Session.clear()
+                                        !allowed -> onRequestMic()
+                                        else -> Session.start(this@MainActivity)
+                                    }
+                                }
+                                if (retry || result.isNotEmpty())
+                                    Group(if (retry) "Recording kept" else "Transcript") {
+                                        if (result.isNotEmpty())
+                                            Text(result, style = MaterialTheme.typography.bodyLarge)
+                                        Hint("Kept in memory for five minutes or until cleared.")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (result.isNotEmpty())
+                                                Button(
+                                                    onClick = {
+                                                        getSystemService(
+                                                                ClipboardManager::class.java
+                                                            )
+                                                            .setPrimaryClip(
+                                                                ClipData.newPlainText(
+                                                                    "Dictation",
+                                                                    result,
+                                                                )
+                                                            )
+                                                    }
+                                                ) {
+                                                    Text("Copy transcript")
                                                 }
-                                            },
-                                            enabled = enabled && !retry,
-                                        ) {
-                                            if (idle && allowed) {
-                                                Icon(
-                                                    painterResource(R.drawable.record_mark),
-                                                    null,
-                                                    Modifier.size(18.dp),
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                            }
-                                            Text(ctaLabel)
-                                        }
-                                    }
-                                }
-                                if (result.isNotEmpty()) {
-                                    Text(result, style = MaterialTheme.typography.titleMedium)
-                                    Button(
-                                        onClick = {
-                                            getSystemService(ClipboardManager::class.java)
-                                                .setPrimaryClip(
-                                                    ClipData.newPlainText("Dictation", result)
-                                                )
-                                        }
-                                    ) {
-                                        Text("Copy transcript")
-                                    }
-                                }
-                                if (retry || result.isNotEmpty()) {
-                                    Text("Kept in memory for five minutes or until cleared.")
-                                    Row {
-                                        if (retry)
-                                            Button(
-                                                onClick = {
-                                                    if (!Session.active)
-                                                        Session.begin(applicationContext, true)
+                                            if (retry)
+                                                Button(
+                                                    onClick = {
+                                                        if (!Session.active)
+                                                            Session.begin(applicationContext, true)
+                                                    }
+                                                ) {
+                                                    Text("Retry")
                                                 }
-                                            ) {
-                                                Text("Retry")
+                                            TextButton(onClick = { Session.clear() }) {
+                                                Text("Discard")
                                             }
-                                        TextButton(onClick = { Session.clear() }) {
-                                            Text("Discard")
                                         }
                                     }
-                                }
-                                if (!serviceEnabled) {
-                                    Card(Modifier.fillMaxWidth()) {
-                                        Column(
-                                            Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                RecordingLanguagePicker(v.language, ::chooseLanguage)
+                                if (!serviceEnabled)
+                                    Group(Access.HOME_TITLE) {
+                                        Hint(Access.HOME_HELP)
+                                        OutlinedButton(
+                                            onClick = { Access.open(this@MainActivity) }
                                         ) {
-                                            Text(
-                                                Access.HOME_TITLE,
-                                                style = MaterialTheme.typography.titleMedium,
-                                            )
-                                            Text(Access.HOME_HELP)
-                                            TextButton(
-                                                onClick = { Access.open(this@MainActivity) }
-                                            ) {
-                                                Text(Access.STEP_ACTION)
-                                            }
-                                            Access.HomeExtras()
+                                            Text(Access.STEP_ACTION)
                                         }
+                                        Access.HomeExtras()
                                     }
-                                } else if (allowed) {
-                                    Text(
-                                        Access.READY_HELP,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                else if (allowed) Group("In other apps") { Hint(Access.READY_HELP) }
                                 Text(
                                     "VoiceFlow transcribes on your phone. It has no internet access, so recordings are not sent anywhere.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -446,17 +408,20 @@ class MainActivity : ComponentActivity() {
                             }
                             1 -> {
                                 RecordingLanguagePicker(v.language, ::chooseLanguage)
-                                Text(
-                                    "The transcript appears in English letters after you stop recording."
-                                )
-                                Num("Recording limit in seconds", v.seconds, 120) {
-                                    v = v.copy(seconds = it.coerceAtLeast(1))
+                                Group("Transcript") {
+                                    Hint(
+                                        "The transcript appears in English letters after you stop recording. These options apply on your phone."
+                                    )
+                                    Num("Recording limit in seconds", v.seconds, 120) {
+                                        v = v.copy(seconds = it.coerceAtLeast(1))
+                                    }
+                                    Toggle("Remove filler words", v.clean) {
+                                        v = v.copy(clean = it)
+                                    }
+                                    Toggle("Add punctuation", v.punctuate) {
+                                        v = v.copy(punctuate = it)
+                                    }
                                 }
-                                Toggle("Remove filler words", v.clean) { v = v.copy(clean = it) }
-                                Toggle("Add punctuation", v.punctuate) {
-                                    v = v.copy(punctuate = it)
-                                }
-                                Text("These options apply on your phone.")
                                 Access.VoiceSettings(s)
                             }
                             else -> UsageScreen(s, message)
@@ -469,96 +434,52 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
 
-@Composable
-private fun VoiceFlowNavigation(page: Int, onSelect: (Int) -> Unit) {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp)) {
-            listOf(
-                    0 to ("Home" to R.drawable.nav_home),
-                    1 to ("Voice" to R.drawable.nav_voice),
-                    2 to ("Usage" to R.drawable.nav_usage),
+    @Composable
+    private fun RecordButton(
+        label: String,
+        mode: WaveView.Mode,
+        enabled: Boolean,
+        onClick: () -> Unit,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Wave(
+                    mode,
+                    Modifier.fillMaxWidth().height(80.dp),
+                    gap = 76.dp,
                 )
-                .forEach { (index, item) ->
-                    val selected = index == page
-                    val tint =
-                        if (selected) MaterialTheme.colorScheme.onSecondaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    Column(
-                        Modifier.weight(1f)
-                            .heightIn(min = 58.dp)
-                            .selectable(
-                                selected = selected,
-                                role = Role.Tab,
-                                onClick = { onSelect(index) },
-                            )
-                            .padding(vertical = 3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color =
-                                if (selected) MaterialTheme.colorScheme.secondaryContainer
-                                else Color.Transparent,
-                        ) {
-                            Icon(
-                                painterResource(item.second),
-                                contentDescription = null,
-                                modifier =
-                                    Modifier.padding(horizontal = 17.dp, vertical = 4.dp)
-                                        .size(22.dp),
-                                tint = tint,
-                            )
-                        }
-                        Text(item.first, color = tint, style = MaterialTheme.typography.labelMedium)
-                    }
+                Surface(
+                    onClick = onClick,
+                    enabled = enabled,
+                    modifier =
+                        Modifier.size(120.dp).alpha(if (enabled) 1f else 0.38f).semantics {
+                            contentDescription = label
+                            role = Role.Button
+                        },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    Icon(
+                        painterResource(
+                            if (mode == WaveView.Mode.IDLE) R.drawable.record_mark
+                            else R.drawable.stop_mark
+                        ),
+                        null,
+                        Modifier.padding(38.dp),
+                    )
                 }
-        }
-    }
-}
-
-@Composable
-private fun RecordingLanguagePicker(
-    selected: DictationLanguage,
-    onSelect: (DictationLanguage) -> Unit,
-) {
-    Column {
-        Text("Recording language", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DictationLanguage.entries.forEach { language ->
-                FilterChip(
-                    selected = selected == language,
-                    onClick = { onSelect(language) },
-                    label = { Text(language.label) },
-                )
             }
+            // The button already carries this label for screen readers.
+            Text(
+                label,
+                Modifier.clearAndSetSemantics {},
+                style = MaterialTheme.typography.titleMedium,
+            )
         }
-    }
-}
-
-@Composable
-fun Field(name: String, value: String, change: (String) -> Unit) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(name) })
-}
-
-@Composable
-fun Num(name: String, value: Int, max: Int, change: (Int) -> Unit) {
-    var draft by remember { mutableStateOf(value.toString()) }
-    Field("$name (≤ $max)", draft) {
-        if (it.all(Char::isDigit)) {
-            draft = it.take(8)
-            change((draft.toIntOrNull() ?: 0).coerceAtMost(max))
-        }
-    }
-}
-
-@Composable
-fun Toggle(name: String, value: Boolean, change: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.weight(1f))
-        Switch(value, change)
     }
 }

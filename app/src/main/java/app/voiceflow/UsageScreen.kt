@@ -40,15 +40,8 @@ fun UsageScreen(settings: Settings, status: String) {
                 if (successes <= 0) "\u2014" else "${total("Processing ms") / successes} ms",
             ),
         )
-    Text("Usage", style = MaterialTheme.typography.headlineMedium)
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        SegmentedButton(!monthly, { monthly = false }, SegmentedButtonDefaults.itemShape(0, 2)) {
-            Text("Today")
-        }
-        SegmentedButton(monthly, { monthly = true }, SegmentedButtonDefaults.itemShape(1, 2)) {
-            Text("This month")
-        }
-    }
+    Text("Usage", style = MaterialTheme.typography.headlineLarge)
+    Segmented(listOf(false to "Today", true to "This month"), monthly) { monthly = it }
     if (LocalDensity.current.fontScale >= 1.35f) {
         metrics.forEach { MetricCard(it, Modifier.fillMaxWidth()) }
     } else {
@@ -62,27 +55,24 @@ fun UsageScreen(settings: Settings, status: String) {
         Text(if (showDiagnostics) "Hide diagnostics" else "Diagnostics")
     }
     if (showDiagnostics) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Dictation diagnostics", style = MaterialTheme.typography.titleMedium)
-                Text("Success rate covers completed attempts, including retries.")
-                Diagnostic("Successful", successes.toString())
-                Diagnostic("Failed", failures.toString())
-                Diagnostic("Android API", android.os.Build.VERSION.SDK_INT.toString())
-                Diagnostic("Status", status)
-            }
+        Group("Dictation diagnostics") {
+            Hint("Success rate covers completed attempts, including retries.")
+            Diagnostic("Successful", successes.toString())
+            Diagnostic("Failed", failures.toString())
+            Diagnostic("Android API", android.os.Build.VERSION.SDK_INT.toString())
+            Diagnostic("Status", status)
         }
     }
 }
 
 @Composable
 private fun MetricCard(metric: Metric, modifier: Modifier) {
-    Card(
-        modifier = modifier.heightIn(min = 114.dp),
-        colors =
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    Surface(
+        modifier.heightIn(min = 124.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 metric.label,
                 style = MaterialTheme.typography.bodyMedium,
