@@ -24,7 +24,7 @@ Screenshots from an emulator, with simulated sound levels.
 
 ## Get the app
 
-**[Download the APK](https://github.com/hetpatel733/voiceflow/releases/latest)** for Android 13 or later, or [build it from source](#build-from-source). Releases are debug builds, each signed with a new key, so uninstall an older VoiceFlow Keyboard before installing a new one.
+**[Download the APK](https://github.com/hetpatel733/voiceflow/releases/latest)** for Android 13 or later, or [build it from source](#build-from-source). If Android says the app was not installed, uninstall the older VoiceFlow Keyboard first, because it may be signed with a different key.
 
 Release v1.0 is the earlier version, with a floating microphone and Gemini. It needs a Gemini API key.
 
@@ -80,7 +80,7 @@ With an emulator connected, run `:app:connectedKeyboardDebugAndroidTest` or `:ap
 
 To build a release APK, set `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD`, then run `:app:assembleKeyboardRelease`. Keep the same signing key for every update, and keep it out of the repository.
 
-Pushing a tag such as `v2.1` runs the unit tests and publishes a debug APK of the keyboard as a GitHub release.
+Pushing a tag such as `v2.1` runs the unit tests and publishes a debug APK of the keyboard as a GitHub release. Replace it with a release APK built with the same signing key as v2.0, so that people can update without uninstalling.
 
 ## Credits
 
