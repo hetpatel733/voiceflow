@@ -80,8 +80,18 @@ class VoiceService : AccessibilityService() {
                 hide()
             } else refresh()
         }
+        Status.turnOff = { turnOff() }
         Session.refresh = { refresh() }
         refresh()
+    }
+
+    /** Fully disables the service. Hiding the mic is not enough for payment apps. */
+    private fun turnOff() {
+        handler.removeCallbacks(delayedRefresh)
+        refreshPending = false
+        Session.clear()
+        hide()
+        disableSelf()
     }
 
     private fun scheduleRefresh() {
@@ -247,6 +257,16 @@ class VoiceService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val fromVoiceFlow = event.packageName?.toString() == packageName
+        if (
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                !fromVoiceFlow &&
+                settings.paymentGuard() &&
+                event.packageName?.toString()?.let(settings::isPaymentApp) == true
+        ) {
+            turnOff()
+            Toast.makeText(this, "VoiceFlow is off for this payment app", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (
             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
                 event.packageName?.toString() == original?.editorPackage &&
@@ -556,6 +576,7 @@ class VoiceService : AccessibilityService() {
         handler.removeCallbacks(delayedRefresh)
         Status.service.value = false
         Status.disable = null
+        Status.turnOff = null
         Session.refresh = null
         onInterrupt()
         super.onDestroy()

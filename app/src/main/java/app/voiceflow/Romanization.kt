@@ -105,9 +105,8 @@ private val vowelMarks =
         0x4c to "au",
     )
 
-private fun romanizeWord(word: String, language: DictationLanguage): String {
-    val commonWords = if (language == DictationLanguage.GUJARATI) commonGujarati else commonHindi
-    commonWords[word]?.let {
+private fun romanizeWord(word: String): String {
+    (commonGujarati[word] ?: commonHindi[word])?.let {
         return it
     }
     val base = if (word.first().code >= 0x0a80) 0x0a80 else 0x0900
@@ -152,14 +151,13 @@ private fun romanizeWord(word: String, language: DictationLanguage): String {
 
 fun localTranscript(
     text: String,
-    language: DictationLanguage,
     clean: Boolean = false,
     punctuate: Boolean = true,
 ): String {
     val trimmed = text.trim()
 
     val result = indicWord.replace(trimmed) { match ->
-        val roman = romanizeWord(match.value, language)
+        val roman = romanizeWord(match.value)
         var preceding = match.range.first - 1
         while (preceding >= 0 && trimmed[preceding].isWhitespace()) preceding--
         if (punctuate && (preceding < 0 || trimmed[preceding] in ".?!\u0964\u0965"))

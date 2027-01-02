@@ -1,0 +1,1 @@
+`gujarati.pcm` and `english.pcm` are recordings from the [FLEURS](https://huggingface.co/datasets/google/fleurs) development set by Google, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). They were converted to 16-bit, 16 kHz mono PCM.

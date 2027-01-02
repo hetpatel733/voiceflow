@@ -1,6 +1,8 @@
 # How the demo was recorded
 
-The video shows the real app on an Android 13 emulator. Speech input and the Gemini reply are simulated, because the emulator has no microphone input and no API key was used. Converting the Gujarati and Hindi text to English letters, and inserting it into the other app, is the real code.
+The video shows v1.0 of the app, which used Gemini. To repeat the steps below, check out the `v1.0` tag first.
+
+It shows the real app on an Android 13 emulator. Speech input and the Gemini reply are simulated, because the emulator has no microphone input and no API key was used. Converting the Gujarati and Hindi text to English letters, and inserting it into the other app, is the real code.
 
 `demo-build.patch` is for recording only. It points the app at `mock-server.mjs` over plain HTTP and skips the silence check. Never ship a build with it applied.
 

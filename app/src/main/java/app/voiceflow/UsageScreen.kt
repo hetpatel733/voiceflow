@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
-import java.util.Locale
 
 private data class Metric(val label: String, val value: String)
 
@@ -24,8 +23,6 @@ fun UsageScreen(settings: Settings, status: String) {
     val failures = total("Failures")
     val attempts = successes.toLong() + failures
     val seconds = total("Audio seconds")
-    val paid = total("Paid paise")
-    val currency = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")) }
     val minutes = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 } }
     val metrics =
         listOf(
@@ -38,7 +35,10 @@ fun UsageScreen(settings: Settings, status: String) {
                 "Audio minutes",
                 if (seconds in 1..5) "< " + minutes.format(0.1) else minutes.format(seconds / 60.0),
             ),
-            Metric("Est. paid spend", currency.format(paid / 100.0)),
+            Metric(
+                "Avg. processing",
+                if (successes <= 0) "\u2014" else "${total("Processing ms") / successes} ms",
+            ),
         )
     Text("Usage", style = MaterialTheme.typography.headlineMedium)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -66,16 +66,8 @@ fun UsageScreen(settings: Settings, status: String) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Dictation diagnostics", style = MaterialTheme.typography.titleMedium)
                 Text("Success rate covers completed attempts, including retries.")
-                Text("Paid estimates include reserved request costs, even when an attempt fails.")
                 Diagnostic("Successful", successes.toString())
                 Diagnostic("Failed", failures.toString())
-                Diagnostic("Free requests", total("Free Batch").toString())
-                Diagnostic("Paid requests", total("Paid Batch").toString())
-                Diagnostic(
-                    "Avg. processing",
-                    if (successes <= 0) "\u2014" else "${total("Processing ms") / successes} ms",
-                )
-                Diagnostic("Last route", prefs.getString("route", "\u2014") ?: "\u2014")
                 Diagnostic("Android API", android.os.Build.VERSION.SDK_INT.toString())
                 Diagnostic("Status", status)
             }

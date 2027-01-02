@@ -14,7 +14,6 @@ object Session {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
     private var expire: Job? = null
-    private var router: Router? = null
     private var held: ByteArray? = null
     private var heldLanguage: DictationLanguage? = null
     var inline = false
@@ -26,6 +25,8 @@ object Session {
     @Volatile var id = ""
     var active = false
     @Volatile var recording = false
+    /** Replaced only by tests, which have no microphone input. */
+    internal var source: suspend (Context, Int) -> ByteArray = ::record
 
     fun clear() {
         id = ""
@@ -33,8 +34,6 @@ object Session {
         active = false
         job?.cancel()
         inline = false
-        router?.close()
-        router = null
         expire?.cancel()
         held = null
         heldLanguage = null
@@ -55,7 +54,6 @@ object Session {
                 c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED ->
                     "Allow microphone in VoiceFlow"
-                !prefs.get().hasCredential() -> "Enable a Gemini key in VoiceFlow"
                 else -> null
             }
         if (error != null) {
@@ -93,6 +91,9 @@ object Session {
         }
     }
 
+    private fun progress(action: String, language: DictationLanguage) =
+        if (language == DictationLanguage.AUTO) action else action + " " + language.label
+
     fun stopInline() {
         if (!active || !inline || !recording) return
         recording = false
@@ -105,45 +106,37 @@ object Session {
         expire?.cancel()
         val prefs = Settings(c)
         val settings = prefs.get()
-        val v = if (retry) settings.copy(language = heldLanguage ?: settings.language) else settings
+        // A retry keeps the language it was recorded in.
+        val v = settings.copy(language = heldLanguage.takeIf { retry } ?: settings.language)
         active = true
         Status.retry.value = false
-        val engine =
-            Router(prefs, v) {
-                c.getSystemService(android.net.ConnectivityManager::class.java).let {
-                    it.getNetworkCapabilities(it.activeNetwork)
-                        ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ==
-                        true
-                }
-            }
-        router = engine
+        // Load the speech pack while the user is still speaking.
+        OfflineEngine.warm(c, v.language)
         job =
             scope.launch {
                 try {
                     if (!retry) {
                         prefs.count("Sessions")
                         recording = true
-                        Status.message.value = "Recording " + v.language.label
+                        Status.message.value = progress("Recording", v.language)
                         refresh?.invoke()
-                        val audio = withContext(Dispatchers.IO) { record(c, v.seconds) }
+                        val audio = withContext(Dispatchers.IO) { source(c, v.seconds) }
                         recording = false
                         refresh?.invoke()
                         prefs.count("Audio seconds", audio.size / 32000)
-                        if (!voiced(audio)) throw Failure(Fault.EMPTY)
                         held = audio
                         heldLanguage = v.language
                         dismiss?.invoke()
                     }
-                    Status.message.value = "Transcribing " + v.language.label
+                    Status.message.value = progress("Transcribing", v.language)
                     val start = SystemClock.elapsedRealtime()
-                    val result = withContext(Dispatchers.IO) { engine.finish(checkNotNull(held)) }
+                    val result = withContext(Dispatchers.IO) { transcribe(c, v, checkNotNull(held)) }
                     if (id != token) return@launch
                     held = null
                     heldLanguage = null
                     val sent = runCatching { insert?.invoke(result) == true }.getOrDefault(false)
                     prefs.count("Successes")
                     prefs.count("Processing ms", (SystemClock.elapsedRealtime() - start).toInt())
-                    prefs.p.edit().putString("route", engine.route).apply()
                     Status.result.value = result
                     Status.message.value =
                         if (sent) "Insertion requested" else "Ready to copy in VoiceFlow"
@@ -156,24 +149,14 @@ object Session {
                         when ((e as? Failure)?.reason) {
                             Fault.MICROPHONE ->
                                 "Android muted the microphone. Close other recording apps and check microphone access."
-                            Fault.OFFLINE -> "Offline · reconnect and retry"
                             Fault.EMPTY -> "No speech detected"
-                            Fault.AUTH -> "Check API credentials"
-                            Fault.LIMIT -> "Quota reached · try later"
-                            Fault.MODEL -> "Check model ID"
-                            Fault.BUDGET -> "Paid allowance unavailable"
-                            Fault.COOLDOWN ->
-                                "Gemini keys are cooling down. Try again in a few minutes."
-                            Fault.INVALID -> "Gemini Transcribe rejected the request"
-                            Fault.TEMPORARY ->
-                                "Gemini Transcribe is temporarily unavailable. Retry from VoiceFlow."
-                            else -> "Recording or connection interrupted"
+                            Fault.ENGINE -> "Transcription failed. Retry from VoiceFlow."
+                            else -> "Recording interrupted"
                         }
                     Status.message.value = message
                     Status.retry.value = held != null
                     Toast.makeText(c, "$message · Open VoiceFlow", Toast.LENGTH_LONG).show()
                 } finally {
-                    engine.close()
                     if (id == token) {
                         recording = false
                         active = false

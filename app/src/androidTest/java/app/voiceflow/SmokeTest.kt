@@ -17,39 +17,22 @@ class SmokeTest {
     }
 
     @Test
-    fun secureSettingsRoundTrip() {
+    fun settingsRoundTripAndOldGeminiDataIsDeleted() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val s = Settings(context)
         // Only exercise fresh test installs, never overwrite an existing configuration.
         org.junit.Assume.assumeTrue(s.p.all.isEmpty())
-        val keys =
-            listOf(
-                ApiCredential("test-free", "Free", "test-only-placeholder", false),
-                ApiCredential(
-                    "test-paid",
-                    "Paid",
-                    "secondary-test-placeholder",
-                    true,
-                    enabled = false,
-                ),
-            )
-        val v = s.get().copy(credentials = keys)
         try {
-            assertTrue(s.saveCredentials(keys))
+            s.p.edit().putString("api_credentials", "old").putLong("cooldown-x", 1L).commit()
+            s.forgetGemini()
+            assertTrue(s.p.all.isEmpty())
+            val v = Config(DictationLanguage.ENGLISH, seconds = 60, clean = true, punctuate = false)
+            s.selectLanguage(v.language)
             assertTrue(s.save(v))
-            s.coolDown("test-free", 123456L)
-            assertEquals(123456L, Settings(context).cooldown("test-free"))
-            assertEquals(v, Settings(context).get())
-            assertFalse(s.p.all.values.any { it.toString().contains("placeholder") })
-            assertFalse(s.reserve(v))
-            val paid = v.copy(allow = true, price = 60, cap = 100)
-            assertTrue(s.count("Sessions"))
-            assertTrue(s.reserve(paid))
+            s.count("Sessions")
             val reopened = Settings(context)
-            val (day, month) = reopened.periods()
-            assertEquals(1, reopened.p.getInt(day + "Sessions", 0))
-            assertEquals(60, reopened.p.getInt(month + "Paid paise", 0))
-            assertFalse(reopened.reserve(paid))
+            assertEquals(v, reopened.get())
+            assertEquals(1, reopened.p.getInt(reopened.periods()[0] + "Sessions", 0))
         } finally {
             s.p.edit().clear().commit()
         }

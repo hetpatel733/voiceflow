@@ -3,10 +3,8 @@ package app.voiceflow
 import android.Manifest
 import android.content.*
 import android.os.Bundle
-import android.provider.Settings as SystemSettings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -45,39 +43,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private var allowed by mutableStateOf(false)
-    private var accessibilityEnabled by mutableStateOf(false)
-
-    private fun isAccessibilityEnabled(): Boolean {
-        if (Status.service.value) return true
-        val am = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
-        val enabledList =
-            am?.getEnabledAccessibilityServiceList(
-                android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
-            ) ?: emptyList()
-        if (
-            enabledList.any {
-                val si = it.resolveInfo?.serviceInfo
-                si != null && si.packageName == packageName && si.name.endsWith("VoiceService")
-            }
-        ) {
-            return true
-        }
-        val setting =
-            SystemSettings.Secure.getString(
-                contentResolver,
-                SystemSettings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            ) ?: return false
-        return setting.split(':').any { entry ->
-            entry.equals("$packageName/${VoiceService::class.java.name}", ignoreCase = true) ||
-                entry.equals("$packageName/.VoiceService", ignoreCase = true)
-        }
-    }
+    private var accessEnabled by mutableStateOf(false)
 
     private fun refreshPermissions() {
         allowed =
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-        accessibilityEnabled = isAccessibilityEnabled()
+        accessEnabled = Access.isEnabled(this)
     }
 
     override fun onResume() {
@@ -131,14 +103,14 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         refreshPermissions()
-        val settings = Settings(this)
+        val settings = Settings(this).apply { forgetGemini() }
         setContent { VoiceFlowTheme { Surface(Modifier.fillMaxSize()) { Root(settings) } } }
     }
 
     @Composable
     fun Root(s: Settings) {
         val serviceConnected by Status.service.collectAsState()
-        val serviceEnabled = serviceConnected || accessibilityEnabled
+        val serviceEnabled = serviceConnected || accessEnabled
         var setupDismissed by remember { mutableStateOf(s.p.getBoolean("setup_dismissed", false)) }
         val requestMic =
             rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted
@@ -156,11 +128,9 @@ class MainActivity : ComponentActivity() {
             SideEffect { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
             FirstLaunchSetupDialog(
                 micAllowed = allowed,
-                accessibilityEnabled = serviceEnabled,
+                accessEnabled = serviceEnabled,
                 onRequestMic = { requestMic.launch(Manifest.permission.RECORD_AUDIO) },
-                onOpenAccessibility = {
-                    startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS))
-                },
+                onOpenAccess = { Access.open(this@MainActivity) },
                 onSkip = {
                     s.p.edit().putBoolean("setup_dismissed", true).apply()
                     setupDismissed = true
@@ -178,9 +148,9 @@ class MainActivity : ComponentActivity() {
     @Composable
     fun FirstLaunchSetupDialog(
         micAllowed: Boolean,
-        accessibilityEnabled: Boolean,
+        accessEnabled: Boolean,
         onRequestMic: () -> Unit,
-        onOpenAccessibility: () -> Unit,
+        onOpenAccess: () -> Unit,
         onSkip: () -> Unit,
     ) {
         Box(
@@ -199,7 +169,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Text("Set up VoiceFlow", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "VoiceFlow needs microphone and accessibility access before you can dictate across apps. You can complete both steps now or skip and finish later on Home."
+                        Access.SETUP_INTRO
                     )
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -215,7 +185,7 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                "Used to record your voice when you tap dictate. Audio is sent to Google Gemini only after you start recording."
+                                "Used to record your voice when you tap dictate. The recording stays on your phone."
                             )
                             Button(onClick = onRequestMic, enabled = !micAllowed) {
                                 Text(if (micAllowed) "Microphone allowed" else "Allow microphone")
@@ -232,22 +202,14 @@ class MainActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                "2. Accessibility · " +
-                                    if (accessibilityEnabled) "Enabled" else "Required",
+                                "2. ${Access.STEP_NAME} · " +
+                                    if (accessEnabled) "Enabled" else "Required",
                                 style = MaterialTheme.typography.titleMedium,
                             )
-                            Text(
-                                "Used to detect when the keyboard and a text field are open, show the floating mic over other apps, and insert your transcript at the cursor."
-                            )
-                            Text(
-                                "In Android Accessibility Settings, select \"VoiceFlow dictation\" and turn it on, then return to VoiceFlow.",
-                                fontSize = 13.sp,
-                            )
-                            Button(onClick = onOpenAccessibility, enabled = !accessibilityEnabled) {
-                                Text(
-                                    if (accessibilityEnabled) "VoiceFlow dictation enabled"
-                                    else "Open Accessibility Settings"
-                                )
+                            Text(Access.STEP_PURPOSE)
+                            Text(Access.STEP_HELP, fontSize = 13.sp)
+                            Button(onClick = onOpenAccess, enabled = !accessEnabled) {
+                                Text(if (accessEnabled) Access.STEP_DONE else Access.STEP_ACTION)
                             }
                         }
                     }
@@ -262,9 +224,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     fun Dashboard(s: Settings, serviceEnabled: Boolean, onRequestMic: () -> Unit) {
         var page by remember { mutableIntStateOf(0) }
-        var apiEditor by remember { mutableStateOf(false) }
-        var saved by remember { mutableStateOf(s.get()) }
-        var v by remember { mutableStateOf(saved) }
+        var v by remember { mutableStateOf(s.get()) }
         var saving by remember { mutableStateOf(false) }
         var enabled by remember { mutableStateOf(s.p.getBoolean("enabled", true)) }
         val message by Status.message.collectAsState()
@@ -272,11 +232,7 @@ class MainActivity : ComponentActivity() {
         val retry by Status.retry.collectAsState()
         var notice by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
-        BackHandler(enabled = page == 1 && apiEditor) {
-            apiEditor = false
-            notice = ""
-        }
-        val protect = (page == 1 && apiEditor) || (page == 0 && result.isNotEmpty())
+        val protect = page == 0 && result.isNotEmpty()
         SideEffect {
             val flag = WindowManager.LayoutParams.FLAG_SECURE
             val secure = window.attributes.flags and flag != 0
@@ -286,7 +242,6 @@ class MainActivity : ComponentActivity() {
         fun chooseLanguage(language: DictationLanguage) {
             s.selectLanguage(language)
             v = v.copy(language = language)
-            saved = saved.copy(language = language)
         }
 
         fun save() {
@@ -299,34 +254,14 @@ class MainActivity : ComponentActivity() {
                         runCatching { s.save(draft) }.getOrDefault(false)
                     }
                 if (success) {
-                    saved = draft.copy(language = v.language, credentials = saved.credentials)
                     notice = "Settings saved"
-                } else notice = "Could not save securely"
+                } else notice = "Could not save"
                 saving = false
-            }
-        }
-
-        fun saveKeys(keys: List<ApiCredential>, onComplete: (Boolean) -> Unit) {
-            if (saving) return
-            saving = true
-            scope.launch {
-                val success =
-                    withContext(Dispatchers.IO) {
-                        runCatching { s.saveCredentials(keys) }.getOrDefault(false)
-                    }
-                if (success) {
-                    saved = saved.copy(credentials = keys)
-                    v = v.copy(credentials = keys)
-                }
-                notice = if (success) "API keys saved" else "Could not save API keys"
-                saving = false
-                onComplete(success)
             }
         }
 
         fun selectPage(index: Int) {
             page = index
-            apiEditor = false
             notice = ""
         }
 
@@ -348,7 +283,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 Text("VoiceFlow", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                Switch(
+                if (Access.PAUSABLE) Switch(
                     checked = enabled,
                     onCheckedChange = {
                         enabled = it
@@ -361,14 +296,14 @@ class MainActivity : ComponentActivity() {
             }
 
             Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
-                if ((page == 1 && apiEditor) || page == 2)
+                if (page == 1)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(notice, Modifier.weight(1f))
                         Button(onClick = ::save, enabled = !saving) {
                             Text(if (saving) "Saving" else "Save")
                         }
                     }
-                key(page, apiEditor) {
+                key(page) {
                     Column(
                         Modifier.fillMaxWidth()
                             .verticalScroll(rememberScrollState())
@@ -377,32 +312,24 @@ class MainActivity : ComponentActivity() {
                     ) {
                         when (page) {
                             0 -> {
-                                val hasKey = saved.hasCredential()
                                 val idle = enabled && !Session.active && !retry && result.isEmpty()
                                 val cardTitle =
                                     when {
                                         !enabled -> "Paused"
                                         !idle -> message
-                                        !allowed && !hasKey -> "Finish setup"
                                         !allowed -> "Microphone required"
-                                        !hasKey -> "Gemini key required"
                                         else -> message
                                     }
                                 val cardDetail =
                                     when {
                                         !idle -> null
-                                        !allowed && !hasKey ->
-                                            "Allow microphone access and add a Gemini key before recording."
                                         !allowed -> "Allow microphone access to start recording."
-                                        !hasKey ->
-                                            "Enable a Gemini API key in API setup to start recording."
                                         else -> null
                                     }
                                 val ctaLabel =
                                     when {
                                         Session.active -> "Cancel"
                                         !allowed -> "Allow microphone"
-                                        !hasKey -> "Open API setup"
                                         else -> "Record a note"
                                     }
                                 Text("Dictation", style = MaterialTheme.typography.headlineLarge)
@@ -438,13 +365,12 @@ class MainActivity : ComponentActivity() {
                                                 when {
                                                     Session.active -> Session.clear()
                                                     !allowed -> onRequestMic()
-                                                    !hasKey -> selectPage(1)
                                                     else -> Session.start(this@MainActivity)
                                                 }
                                             },
                                             enabled = enabled && !retry,
                                         ) {
-                                            if (idle && allowed && hasKey) {
+                                            if (idle && allowed) {
                                                 Icon(
                                                     painterResource(R.drawable.record_mark),
                                                     null,
@@ -493,98 +419,32 @@ class MainActivity : ComponentActivity() {
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             Text(
-                                                "Floating microphone",
+                                                Access.HOME_TITLE,
                                                 style = MaterialTheme.typography.titleMedium,
                                             )
-                                            Text(
-                                                "Enable VoiceFlow in Android Accessibility to dictate into other apps."
-                                            )
+                                            Text(Access.HOME_HELP)
                                             TextButton(
-                                                onClick = {
-                                                    startActivity(
-                                                        Intent(
-                                                            SystemSettings
-                                                                .ACTION_ACCESSIBILITY_SETTINGS
-                                                        )
-                                                    )
-                                                }
+                                                onClick = { Access.open(this@MainActivity) }
                                             ) {
-                                                Text("Open accessibility settings")
+                                                Text(Access.STEP_ACTION)
                                             }
+                                            Access.HomeExtras()
                                         }
                                     }
-                                } else if (allowed && hasKey) {
+                                } else if (allowed) {
                                     Text(
-                                        "In another app, tap the floating mic to record. Tap it again to insert the transcript.",
+                                        Access.READY_HELP,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Text(
-                                    "VoiceFlow sends recordings to Gemini. Google may use free-tier data to improve its products.",
+                                    "VoiceFlow transcribes on your phone. It has no internet access, so recordings are not sent anywhere.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            1 ->
-                                if (!apiEditor) {
-                                    Text("API setup", style = MaterialTheme.typography.titleLarge)
-                                    Text(
-                                        "API keys are edited inside a protected screen that blocks screenshots and screen sharing. Because of this protection, the key editor is hidden in streamed previews and should be opened on a physical device."
-                                    )
-                                    val freeEnabled =
-                                        saved.credentials.count { !it.paid && it.enabled }
-                                    val paidEnabled =
-                                        saved.credentials.count { it.paid && it.enabled }
-                                    Text("Enabled keys: $freeEnabled free, $paidEnabled paid")
-                                    Button(
-                                        onClick = {
-                                            v = s.get()
-                                            notice = ""
-                                            apiEditor = true
-                                        }
-                                    ) {
-                                        Text("Open protected key editor")
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            apiEditor = false
-                                            page = 0
-                                            notice = ""
-                                        }
-                                    ) {
-                                        Text("Go Home")
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = {
-                                            apiEditor = false
-                                            notice = ""
-                                        }
-                                    ) {
-                                        Text("Back to API setup")
-                                    }
-                                    ApiKeyManager(s, saved.credentials, saving, ::saveKeys)
-                                    Toggle("Automatic paid fallback", v.allow) {
-                                        v = v.copy(allow = it)
-                                    }
-                                    Text(
-                                        "Set a conservative estimate per paid attempt. Zero blocks paid inference. Local estimates cannot cap your Google bill."
-                                    )
-                                    Num("Paise per attempt", v.price, 100000) {
-                                        v = v.copy(price = it)
-                                    }
-                                    Num("Monthly limit in paise", v.cap, 10000000) {
-                                        v = v.copy(cap = it)
-                                    }
-                                    Text(
-                                        "Speech uses Gemini Transcribe. Gujinglish conversion runs on your phone."
-                                    )
-                                    Num("REST timeout in seconds", v.timeout, 60) {
-                                        v = v.copy(timeout = it.coerceAtLeast(1))
-                                    }
-                                }
-                            2 -> {
+                            1 -> {
                                 RecordingLanguagePicker(v.language, ::chooseLanguage)
                                 Text(
                                     "The transcript appears in English letters after you stop recording."
@@ -597,37 +457,7 @@ class MainActivity : ComponentActivity() {
                                     v = v.copy(punctuate = it)
                                 }
                                 Text("These options apply on your phone.")
-                                Text(
-                                    "Floating microphone",
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                                var haptic by remember {
-                                    mutableStateOf(s.p.getBoolean("haptic", true))
-                                }
-                                Toggle("Haptic feedback", haptic) {
-                                    haptic = it
-                                    s.p.edit().putBoolean("haptic", it).apply()
-                                }
-                                var size by remember {
-                                    mutableFloatStateOf(s.p.getInt("size", 56).toFloat())
-                                }
-                                Text("Button size   " + size.toInt() + " dp")
-                                Slider(
-                                    value = size,
-                                    onValueChange = { size = it },
-                                    valueRange = 48f..80f,
-                                    onValueChangeFinished = {
-                                        s.p.edit().putInt("size", size.toInt()).apply()
-                                    },
-                                )
-                                TextButton(
-                                    onClick = {
-                                        s.p.edit().remove("x").remove("y").apply()
-                                        Status.disable?.invoke()
-                                    }
-                                ) {
-                                    Text("Reset position")
-                                }
+                                Access.VoiceSettings(s)
                             }
                             else -> UsageScreen(s, message)
                         }
@@ -648,9 +478,8 @@ private fun VoiceFlowNavigation(page: Int, onSelect: (Int) -> Unit) {
         Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 8.dp)) {
             listOf(
                     0 to ("Home" to R.drawable.nav_home),
-                    2 to ("Voice" to R.drawable.nav_voice),
-                    3 to ("Usage" to R.drawable.nav_usage),
-                    1 to ("API" to R.drawable.nav_api),
+                    1 to ("Voice" to R.drawable.nav_voice),
+                    2 to ("Usage" to R.drawable.nav_usage),
                 )
                 .forEach { (index, item) ->
                     val selected = index == page
