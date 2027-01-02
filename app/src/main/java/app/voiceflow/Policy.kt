@@ -1,66 +1,12 @@
 package app.voiceflow
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-
 enum class Fault {
     MICROPHONE,
-    AUTH,
-    LIMIT,
-    MODEL,
-    INVALID,
-    TEMPORARY,
-    OFFLINE,
     EMPTY,
-    BUDGET,
-    COOLDOWN,
+    ENGINE,
 }
 
-fun classify(code: Int) =
-    when (code) {
-        401,
-        403 -> Fault.AUTH
-        429 -> Fault.LIMIT
-        404 -> Fault.MODEL
-        408,
-        409,
-        499,
-        in 500..599 -> Fault.TEMPORARY
-        else -> Fault.INVALID
-    }
-
-fun eligible(f: Fault) = f in listOf(Fault.AUTH, Fault.LIMIT, Fault.MODEL, Fault.TEMPORARY)
-
-fun permits(spent: Int, price: Int, cap: Int) =
-    price > 0 && spent >= 0 && spent.toLong() + price <= cap
-
-fun voiced(data: ByteArray): Boolean {
-    val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-    var count = 0
-    while (b.remaining() >= 2) if (kotlin.math.abs(b.short.toInt()) > 96 && ++count >= 160)
-        return true
-    return false
-}
-
-fun wav(data: ByteArray): ByteArray =
-    ByteBuffer.allocate(44 + data.size)
-        .order(ByteOrder.LITTLE_ENDIAN)
-        .apply {
-            put("RIFF".toByteArray())
-            putInt(36 + data.size)
-            put("WAVEfmt ".toByteArray())
-            putInt(16)
-            putShort(1)
-            putShort(1)
-            putInt(16000)
-            putInt(32000)
-            putShort(2)
-            putShort(16)
-            put("data".toByteArray())
-            putInt(data.size)
-            put(data)
-        }
-        .array()
+class Failure(val reason: Fault) : Exception()
 
 class Gate {
     private var open = true
@@ -126,8 +72,8 @@ fun computeOverlayPosition(
 fun shouldShowFirstLaunchSetup(
     dismissed: Boolean,
     micAllowed: Boolean,
-    accessibilityEnabled: Boolean,
-): Boolean = !dismissed && (!micAllowed || !accessibilityEnabled)
+    accessEnabled: Boolean,
+): Boolean = !dismissed && (!micAllowed || !accessEnabled)
 
 private fun spacedDictation(
     original: String,

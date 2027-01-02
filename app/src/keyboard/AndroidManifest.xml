@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+<application android:label="VoiceFlow Keyboard" tools:replace="android:label">
+<service android:name=".VoiceKeyboard" android:label="VoiceFlow" android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">
+<intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+<meta-data android:name="android.view.im" android:resource="@xml/method"/>
+</service>
+</application></manifest>

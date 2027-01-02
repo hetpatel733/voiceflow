@@ -1,0 +1,7 @@
+<resources>
+    <color name="key_background">#111C1A</color>
+    <color name="key_surface">#263B34</color>
+    <color name="key_text">#E3F1EA</color>
+    <color name="key_muted">#B6CBC2</color>
+    <color name="key_selected">#174A40</color>
+</resources>
