@@ -4,9 +4,9 @@ VoiceFlow is offline dictation for Android 13 and later. It records after you ta
 
 [![VoiceFlow demo](demo/voiceflow.gif)](demo/voiceflow.mp4)
 
-[Watch the full video](demo/voiceflow.mp4) (37 seconds, no sound). Speech input and transcription are simulated in the video, see [how it was recorded](demo/README.md).
+[Watch the full video](demo/voiceflow.mp4) (37 seconds, no sound). It shows v1.0, the earlier version with a floating microphone and Gemini transcription. Speech input and transcription are simulated in the video, see [how it was recorded](demo/README.md).
 
-**[Download the APK](https://github.com/hetpatel733/voiceflow/releases/latest)** for Android 13 or later. It is a debug build, and you need your own Gemini API key.
+**[Download the APK](https://github.com/hetpatel733/voiceflow/releases/latest)** for Android 13 or later. Releases are debug builds. v1.0 is the earlier version and needs a Gemini API key, later releases are VoiceFlow Keyboard as described here.
 
 | Recording language | Example output |
 | --- | --- |

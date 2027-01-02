@@ -1,6 +1,6 @@
 name: Release APK
 
-# Push a tag such as v1.0 to build the debug APK, run unit tests and attach it to a GitHub Release.
+# Push a tag such as v1.0 to build the keyboard debug APK, run unit tests and attach it to a GitHub Release.
 on:
   push:
     tags: ["v*"]
@@ -17,8 +17,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - run: bash ./gradlew :app:assembleDebug :app:testDebugUnitTest
-      - run: cp app/build/outputs/apk/debug/app-debug.apk "VoiceFlow-${GITHUB_REF_NAME}-debug.apk"
-      - run: gh release create "$GITHUB_REF_NAME" ./*-debug.apk demo/voiceflow.mp4 --verify-tag --title "VoiceFlow $GITHUB_REF_NAME" --notes "Debug APK for Android 13 and later. You need your own Gemini API key. Each release is signed with a new debug key, so uninstall an older copy before installing."
+      - run: bash ./gradlew :app:assembleKeyboardDebug :app:testKeyboardDebugUnitTest :app:testFloatingDebugUnitTest
+      - run: cp app/build/outputs/apk/keyboard/debug/app-keyboard-debug.apk "VoiceFlow-${GITHUB_REF_NAME}-debug.apk"
+      - run: gh release create "$GITHUB_REF_NAME" ./*-debug.apk demo/voiceflow.mp4 --verify-tag --title "VoiceFlow $GITHUB_REF_NAME" --notes "Debug APK for Android 13 and later. It works offline and needs no API key. Each release is signed with a new debug key, so uninstall an older copy before installing."
         env:
           GH_TOKEN: ${{ github.token }}
