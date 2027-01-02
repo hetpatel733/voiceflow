@@ -3,7 +3,6 @@ package app.voiceflow
 import android.content.*
 import android.provider.Settings as SystemSettings
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 
 /** Whether the keyboard hands over to the user's usual keyboard by itself. */
@@ -40,19 +39,20 @@ object Access {
 
     @Composable
     fun VoiceSettings(s: Settings) {
-        Text("Voice keyboard", style = MaterialTheme.typography.titleLarge)
-        var autoReturn by remember { mutableStateOf(s.autoReturn) }
-        Toggle("Return to my usual keyboard", autoReturn) {
-            autoReturn = it
-            s.autoReturn = it
-        }
-        Text(
-            "After inserting text or closing the keyboard, VoiceFlow switches back. Payment apps then see only your usual keyboard."
-        )
-        var haptic by remember { mutableStateOf(s.p.getBoolean("haptic", true)) }
-        Toggle("Haptic feedback", haptic) {
-            haptic = it
-            s.p.edit().putBoolean("haptic", it).apply()
+        Group("Voice keyboard") {
+            var autoReturn by remember { mutableStateOf(s.autoReturn) }
+            Toggle("Return to my usual keyboard", autoReturn) {
+                autoReturn = it
+                s.autoReturn = it
+            }
+            Hint(
+                "After inserting text or closing the keyboard, VoiceFlow switches back. Payment apps then see only your usual keyboard."
+            )
+            var haptic by remember { mutableStateOf(s.p.getBoolean("haptic", true)) }
+            Toggle("Haptic feedback", haptic) {
+                haptic = it
+                s.p.edit().putBoolean("haptic", it).apply()
+            }
         }
     }
 }

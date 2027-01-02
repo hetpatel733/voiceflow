@@ -1,7 +1,10 @@
+<!-- Keep in step with VoiceTheme.kt. -->
 <resources>
-    <color name="key_background">#111C1A</color>
-    <color name="key_surface">#263B34</color>
-    <color name="key_text">#E3F1EA</color>
-    <color name="key_muted">#B6CBC2</color>
-    <color name="key_selected">#174A40</color>
+    <color name="key_background">#000000</color>
+    <color name="key_surface">#1C1C1F</color>
+    <color name="key_text">#FAFAFA</color>
+    <color name="key_muted">#A6A6AD</color>
+    <color name="key_accent">#FFFFFF</color>
+    <color name="key_on_accent">#0A0A0A</color>
+    <color name="key_press">#33FFFFFF</color>
 </resources>

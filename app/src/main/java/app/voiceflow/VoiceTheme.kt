@@ -9,61 +9,76 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val ink = Color(0xFF0A0A0A)
+
+/** Black on white. Every role is set, so no Material default colour shows through. */
 private val light =
     lightColorScheme(
-        primary = Color(0xFF0A6156),
+        primary = ink,
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFCEF3E6),
-        onPrimaryContainer = Color(0xFF083D35),
-        secondary = Color(0xFF43645B),
-        secondaryContainer = Color(0xFFDBEFE8),
-        onSecondaryContainer = Color(0xFF193D33),
-        background = Color(0xFFF6F8F5),
-        onBackground = Color(0xFF132622),
-        surface = Color(0xFFF6F8F5),
-        onSurface = Color(0xFF132622),
-        surfaceContainer = Color(0xFFEBF1ED),
-        surfaceContainerHigh = Color(0xFFE3EBE6),
-        surfaceVariant = Color(0xFFDFEBE5),
-        onSurfaceVariant = Color(0xFF405750),
-        outline = Color(0xFF6D837B),
-        outlineVariant = Color(0xFFBDCEC5),
+        primaryContainer = Color(0xFFEAEAEC),
+        onPrimaryContainer = ink,
+        secondary = Color(0xFF3A3A3F),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE2E2E5),
+        onSecondaryContainer = ink,
+        tertiary = Color(0xFF3A3A3F),
+        background = Color.White,
+        onBackground = ink,
+        surface = Color.White,
+        onSurface = ink,
+        surfaceTint = Color.White,
+        surfaceContainerLow = Color(0xFFF8F8F9),
+        surfaceContainer = Color(0xFFF4F4F5),
+        surfaceContainerHigh = Color(0xFFF4F4F5),
+        surfaceContainerHighest = Color(0xFFEAEAEC),
+        surfaceVariant = Color(0xFFEAEAEC),
+        onSurfaceVariant = Color(0xFF5F5F66),
+        outline = Color(0xFF85858C),
+        outlineVariant = Color(0xFFDCDCE0),
     )
 
 private val dark =
     darkColorScheme(
-        primary = Color(0xFF8BE1C4),
-        onPrimary = Color(0xFF093C34),
-        primaryContainer = Color(0xFF174A40),
-        onPrimaryContainer = Color(0xFFC0F7E1),
-        secondary = Color(0xFFACD4C4),
-        secondaryContainer = Color(0xFF223E36),
-        onSecondaryContainer = Color(0xFFC8EBDE),
-        background = Color(0xFF111C1A),
-        onBackground = Color(0xFFE3F1EA),
-        surface = Color(0xFF111C1A),
-        onSurface = Color(0xFFE3F1EA),
-        surfaceContainer = Color(0xFF192925),
-        surfaceContainerHigh = Color(0xFF22352E),
-        surfaceVariant = Color(0xFF263B34),
-        onSurfaceVariant = Color(0xFFB6CBC2),
-        outline = Color(0xFF87A097),
-        outlineVariant = Color(0xFF40574F),
+        primary = Color.White,
+        onPrimary = ink,
+        primaryContainer = Color(0xFF29292D),
+        onPrimaryContainer = Color.White,
+        secondary = Color(0xFFD0D0D5),
+        onSecondary = ink,
+        secondaryContainer = Color(0xFF323237),
+        onSecondaryContainer = Color.White,
+        tertiary = Color(0xFFD0D0D5),
+        background = Color.Black,
+        onBackground = Color(0xFFFAFAFA),
+        surface = Color.Black,
+        onSurface = Color(0xFFFAFAFA),
+        surfaceTint = Color.Black,
+        surfaceContainerLow = Color(0xFF111113),
+        surfaceContainer = Color(0xFF161618),
+        surfaceContainerHigh = Color(0xFF1C1C1F),
+        surfaceContainerHighest = Color(0xFF29292D),
+        surfaceVariant = Color(0xFF29292D),
+        onSurfaceVariant = Color(0xFFA6A6AD),
+        outline = Color(0xFF7C7C84),
+        outlineVariant = Color(0xFF323237),
     )
 
 private val defaults = Typography()
 private val voiceTypography =
     Typography(
+        displayLarge =
+            defaults.displayLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-2).sp),
+        displaySmall =
+            defaults.displaySmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-1.2).sp,
+                lineHeight = 42.sp,
+            ),
         headlineLarge =
-            defaults.headlineLarge.copy(
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.7).sp,
-            ),
+            defaults.headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
         headlineMedium =
-            defaults.headlineMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.5).sp,
-            ),
+            defaults.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
         titleLarge =
             defaults.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp),
         titleMedium = defaults.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -77,9 +92,9 @@ fun VoiceFlowTheme(content: @Composable () -> Unit) {
         typography = voiceTypography,
         shapes =
             Shapes(
-                small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(18.dp),
-                large = RoundedCornerShape(24.dp),
+                small = RoundedCornerShape(14.dp),
+                medium = RoundedCornerShape(20.dp),
+                large = RoundedCornerShape(28.dp),
             ),
         content = content,
     )

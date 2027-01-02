@@ -25,6 +25,10 @@ object Session {
     @Volatile var id = ""
     var active = false
     @Volatile var recording = false
+    /** Loudness of the latest audio, for the sound bars. */
+    @Volatile var level = 0f
+        private set
+
     /** Replaced only by tests, which have no microphone input. */
     internal var source: suspend (Context, Int) -> ByteArray = ::record
 
@@ -206,9 +210,11 @@ object Session {
                     break
                 }
                 buffer.write(b, 0, n)
+                level = loudness(b, n)
             }
             return buffer.toByteArray()
         } finally {
+            level = 0f
             runCatching { recorder.stop() }
             recorder.release()
         }
