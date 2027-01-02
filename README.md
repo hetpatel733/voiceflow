@@ -1,35 +1,30 @@
 # VoiceFlow
 
-VoiceFlow is offline dictation for Android 13 and later. It records after you tap the microphone, transcribes on your phone when you stop, and writes Gujarati or English in English letters. It has no internet permission, so recordings never leave the phone, and it needs no account or API key.
+VoiceFlow is an offline voice keyboard for Android 13 and later. Switch to it in any app, tap the microphone and speak. It writes what you said at the cursor, in English letters, whether you spoke Gujarati or English.
 
-[![VoiceFlow demo](demo/voiceflow.gif)](demo/voiceflow.mp4)
+![VoiceFlow Home, recording screen, keyboard while listening, and keyboard in dark mode](docs/screens.png)
 
-[Watch the full video](demo/voiceflow.mp4) (37 seconds, no sound). It shows v1.0, the earlier version with a floating microphone and Gemini transcription. Speech input and transcription are simulated in the video, see [how it was recorded](demo/README.md).
+Screenshots from an emulator, with simulated sound levels.
 
-**[Download the APK](https://github.com/hetpatel733/voiceflow/releases/latest)** for Android 13 or later. Releases are debug builds. v1.0 is the earlier version and needs a Gemini API key, later releases are VoiceFlow Keyboard as described here.
+- **Offline.** Speech is transcribed on the phone. The app has no internet permission, so recordings never leave it, and it needs no account or API key.
+- **Understands which language you spoke.** Choose **Auto**, **Gujarati** or **English** on the keyboard or in the app.
+- **No Accessibility access.** It is a normal Android keyboard, and it hands over to your usual keyboard after inserting text.
+- **Minimal.** Black and white, in light or dark to match your phone. Sound bars follow your voice while it listens.
 
-| Recording language | Example output |
+| You speak | VoiceFlow writes |
 | --- | --- |
 | Gujarati | Kem cho? Aaje meeting chhe. |
 | English | The meeting is at five. |
 
-Choose **Auto**, **Gujarati** or **English** in the app or on the keyboard. **Auto** is the default. It listens to each recording, works out which of the two languages you spoke, and transcribes it in that language. It picks one language per recording, so stop and start again to change language. For very short phrases, a second or two, choosing the language yourself is more reliable.
+**Auto** is the default. It works out the language of each recording, one language per recording, so stop and start again to change language. For very short phrases, a second or two, choosing the language yourself is more reliable.
 
-## Two versions
+## Get the app
 
-| | VoiceFlow Keyboard | VoiceFlow floating microphone |
-| --- | --- | --- |
-| Use it for | Most phones, and sharing with others | Dictating without leaving your usual keyboard |
-| How it inserts text | As a voice keyboard you switch to | Through an Android Accessibility service |
-| Payment apps | Accessibility is not used | The service turns itself off when a listed payment app opens |
-| App ID | `app.voiceflow.keyboard` | `app.voiceflow` |
-| Gradle flavor | `keyboard` (default) | `floating` |
+Build it from source, as described [below](#build-from-source). The only published [release](https://github.com/hetpatel733/voiceflow/releases), v1.0, is the earlier version of VoiceFlow. It used a floating microphone and Gemini, and needs a Gemini API key.
 
-The two versions have different app IDs, so they can be installed side by side. If a payment app objects to the floating version, uninstall it or turn off its Accessibility service.
+## Set up the keyboard
 
-## Set up VoiceFlow Keyboard
-
-1. Install the APK and open **VoiceFlow Keyboard**.
+1. Install the app and open **VoiceFlow Keyboard**.
 2. Allow the microphone, then tap **Open keyboard settings** and turn on **VoiceFlow**. Android shows a standard warning for every keyboard you add.
 3. In any app, tap a text field, tap the keyboard icon at the bottom of the screen and choose **VoiceFlow**.
 4. Leave **Auto** selected or choose a language. Tap the mic and speak. Tap it again to insert the text at the cursor.
@@ -38,7 +33,17 @@ VoiceFlow returns to your usual keyboard after it inserts text or closes, so it 
 
 **Record a note** on **Home** tries dictation inside the app. **Usage** shows dictations, success rate, audio minutes and average processing time.
 
-## Set up the floating microphone
+## Floating microphone version
+
+The repository also builds a second version, for dictating without leaving your usual keyboard. It shows a floating microphone over other apps and inserts text through an Android Accessibility service. Choose the keyboard for most phones, and for sharing with others.
+
+| | Keyboard | Floating microphone |
+| --- | --- | --- |
+| App ID | `app.voiceflow.keyboard` | `app.voiceflow` |
+| Gradle flavor | `keyboard` (default) | `floating` |
+| Payment apps | Accessibility is not used | The service turns itself off when a listed payment app opens |
+
+The app IDs differ, so both can be installed side by side. If a payment app objects to the floating version, uninstall it or turn off its Accessibility service.
 
 Grant microphone access and enable **VoiceFlow dictation** in Android Accessibility settings. Android may show a "Restricted setting" message for apps installed outside an app store. Then open a text field and tap the floating microphone to start and stop.
 
@@ -68,3 +73,9 @@ For the floating version, use `assembleFloatingDebug`, `testFloatingDebugUnitTes
 With an emulator connected, run `:app:connectedKeyboardDebugAndroidTest` or `:app:connectedFloatingDebugAndroidTest`. The keyboard tests open Contacts and dictate into a new contact without saving it.
 
 To build a release APK, set `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD`, then run `:app:assembleKeyboardRelease`. Keep the same signing key for every update, and keep it out of the repository.
+
+Pushing a tag such as `v2.0` runs the unit tests and publishes a debug APK of the keyboard as a GitHub release.
+
+## Credits
+
+Speech recognition uses [TinyASR](https://github.com/dkaraush/tinyasr). Icons are from [Material Symbols](https://github.com/google/material-design-icons), under the Apache License 2.0. The [demo](demo/README.md) folder holds a video of v1.0, the earlier Gemini version.

@@ -19,6 +19,6 @@ jobs:
           java-version: 17
       - run: bash ./gradlew :app:assembleKeyboardDebug :app:testKeyboardDebugUnitTest :app:testFloatingDebugUnitTest
       - run: cp app/build/outputs/apk/keyboard/debug/app-keyboard-debug.apk "VoiceFlow-${GITHUB_REF_NAME}-debug.apk"
-      - run: gh release create "$GITHUB_REF_NAME" ./*-debug.apk demo/voiceflow.mp4 --verify-tag --title "VoiceFlow $GITHUB_REF_NAME" --notes "Debug APK for Android 13 and later. It works offline and needs no API key. Each release is signed with a new debug key, so uninstall an older copy before installing."
+      - run: gh release create "$GITHUB_REF_NAME" ./*-debug.apk --verify-tag --title "VoiceFlow $GITHUB_REF_NAME" --notes "Offline voice keyboard for Gujarati and English, on Android 13 and later. It needs no internet access or API key. This is a debug APK. Each release is signed with a new debug key, so uninstall an older copy before installing."
         env:
           GH_TOKEN: ${{ github.token }}
