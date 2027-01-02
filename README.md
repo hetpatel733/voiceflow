@@ -2,6 +2,12 @@
 
 VoiceFlow is a keyboard companion for Android 13 and later. It records after you tap the floating microphone, uses Gemini Transcribe when you stop, and writes Gujarati or Hindi in English letters. You can keep your existing keyboard, including Gboard.
 
+[![VoiceFlow demo](demo/voiceflow.gif)](demo/voiceflow.mp4)
+
+[Watch the full video](demo/voiceflow.mp4) (37 seconds, no sound). Speech input and transcription are simulated in the video, see [how it was recorded](demo/README.md).
+
+**[Download the APK](https://github.com/hetpatel733/voiceflow/releases/latest)** for Android 13 or later. It is a debug build, and you need your own Gemini API key.
+
 | Recording language | Example output |
 | --- | --- |
 | Gujarati | Kem cho? Aaje meeting chhe. |
