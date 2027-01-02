@@ -2,6 +2,10 @@
 
 VoiceFlow is an offline voice keyboard for Android 13 and later. Switch to it in any app, tap the microphone and speak. It writes what you said at the cursor, in English letters, whether you spoke Gujarati or English.
 
+[![VoiceFlow demo](demo/voiceflow.gif)](demo/voiceflow.mp4)
+
+[Watch the full video](demo/voiceflow.mp4) (49 seconds, no sound). It shows the real app in airplane mode, transcribing recorded speech on the device. See [how it was recorded](demo/README.md).
+
 ![VoiceFlow Home, recording screen, keyboard while listening, and keyboard in dark mode](docs/screens.png)
 
 Screenshots from an emulator, with simulated sound levels.
@@ -80,4 +84,4 @@ Pushing a tag such as `v2.1` runs the unit tests and publishes a debug APK of th
 
 ## Credits
 
-Speech recognition uses [TinyASR](https://github.com/dkaraush/tinyasr). Icons are from [Material Symbols](https://github.com/google/material-design-icons), under the Apache License 2.0. The [demo](demo/README.md) folder holds a video of v1.0, the earlier Gemini version.
+Speech recognition uses [TinyASR](https://github.com/dkaraush/tinyasr). Icons are from [Material Symbols](https://github.com/google/material-design-icons), under the Apache License 2.0. The Gujarati voice in the demo video is from [Google FLEURS](https://huggingface.co/datasets/google/fleurs), under CC BY 4.0.
